@@ -47,6 +47,10 @@ type leftOutFields struct {
 	// that one does not get them back, as with the revision of a package a
 	// schedule no longer runs.
 	tied map[string][]string
+	// replacedWith are fields that a body naming the key replaces too, so that
+	// left out they are empty: a time of day says nothing without its zone,
+	// and a client that knows of no zones means UTC.
+	replacedWith map[string][]string
 	// sections fills the objects one level down too.
 	sections bool
 }
@@ -72,13 +76,14 @@ func storedSetting[T any](get func(*Server, context.Context) (T, error)) func(*S
 // the gate checks, an approval keeps and the handler saves is one body.
 func leftOutRoutes() map[string]leftOutFields {
 	// Both keep the group themselves, and refuse to once it was deleted.
-	playbook := leftOutFields{stored: storedBy((*store.Store).GetPlaybook), except: []string{"group_id"}}
+	clock := map[string][]string{"time_of_day": {"timezone"}}
+	playbook := leftOutFields{stored: storedBy((*store.Store).GetPlaybook), except: []string{"group_id"}, replacedWith: clock}
 	enforce := leftOutFields{stored: storedBy((*store.Store).GetEnforcePolicy), except: []string{"group_id", "quarantine"},
 		tied: map[string][]string{"settings": {"kind", "config"}, "kind": {"config", "settings", "os"}}}
 	// keepScheduleTargets keeps the targets.
 	schedule := leftOutFields{stored: storedBy((*store.Store).GetScheduledAction),
 		except: []string{"agent_ids", "group_ids", "target_os", "target_site", "target_agent"},
-		tied:   map[string][]string{"package_id": {"revision_id", "operation", "parameters"}, "revision_id": {"follow_latest"}}}
+		tied:   map[string][]string{"package_id": {"revision_id", "operation", "parameters"}, "revision_id": {"follow_latest"}}, replacedWith: clock}
 	software := leftOutFields{stored: storedBy((*store.Store).GetSoftwarePackage)}
 	indicator := leftOutFields{stored: storedBy((*store.Store).GetIOC)}
 	customSensor := leftOutFields{stored: storedBy((*store.Store).GetCustomSensor)}
@@ -101,7 +106,7 @@ func leftOutRoutes() map[string]leftOutFields {
 
 		"PUT /api/playbook-triggers/{id}": {stored: storedBy((*store.Store).GetPlaybookTrigger)},
 		"PUT /api/patches/schedules/{id}": {stored: storedBy((*store.Store).GetPatchSchedule),
-			together: []string{"target_os", "target_site", "target_agent", "target_agents", "target_vuln_id"}},
+			together: []string{"target_os", "target_site", "target_agent", "target_agents", "target_vuln_id"}, replacedWith: clock},
 		"PUT /api/patches/probes/{id}":   {stored: storedBy((*store.Store).GetPatchProbe)},
 		"PUT /api/patch-policies/{id}":   {stored: storedBy((*store.Store).GetPatchPolicy)},
 		"PUT /api/dashboard-alerts/{id}": {stored: storedBy((*store.Store).GetDashboardAlert)},
@@ -268,6 +273,11 @@ func (spec leftOutFields) fill(given, stored jsonObject) jsonObject {
 	drop(spec.except)
 	if slices.ContainsFunc(spec.together, func(name string) bool { return named[foldName(name)] != "" }) {
 		drop(spec.together)
+	}
+	for name, fields := range spec.replacedWith {
+		if named[foldName(name)] != "" {
+			drop(fields)
+		}
 	}
 	var tied []string
 	for name, fields := range spec.tied {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -114,6 +115,10 @@ type playbookRequest struct {
 	ScheduleKind string         `json:"schedule_kind"`
 	TimeOfDay    string         `json:"time_of_day"`
 	Weekday      *int           `json:"weekday"`
+	// Timezone is the IANA name of the zone time_of_day and weekday are in,
+	// such as Europe/Berlin. A request with a time_of_day and no timezone
+	// means UTC.
+	Timezone string `json:"timezone,omitempty"`
 	// WakeMinutes, 0 (off) to 60, makes each scheduled run wake the
 	// playbook's offline targets with Wake-on-LAN first and start that many
 	// minutes later. The wake is done with the management rights of whoever
@@ -206,15 +211,20 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	zone, err := maintenance.Zone(req.Timezone)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	var next *time.Time
 	if req.ScheduleKind != "" && req.ScheduleKind != "none" {
-		next, err = computeNextRun(req.ScheduleKind, req.TimeOfDay, req.Weekday, time.Now().UTC())
+		next, err = maintenance.NextRun(req.ScheduleKind, req.TimeOfDay, req.Weekday, zone, time.Now().UTC())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	} else {
-		req.ScheduleKind, req.TimeOfDay, req.Weekday, req.WakeMinutes = "", "", nil, 0
+		req.ScheduleKind, req.TimeOfDay, req.Weekday, req.WakeMinutes, zone = "", "", nil, 0, "UTC"
 	}
 	if !s.requireWakeFirst(w, r, req.WakeMinutes) {
 		return
@@ -238,7 +248,7 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.UpsertPlaybook(r.Context(), store.Playbook{
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),
 		OS: targetOS, GroupID: groupID, Steps: encoded, Enabled: enabled,
-		ScheduleKind: req.ScheduleKind, TimeOfDay: req.TimeOfDay, Weekday: req.Weekday,
+		ScheduleKind: req.ScheduleKind, TimeOfDay: req.TimeOfDay, Weekday: req.Weekday, Timezone: zone,
 		WakeMinutes: req.WakeMinutes, UpdatedBy: who,
 	}, next); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -250,7 +260,7 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), auditEvent{
 		Action: action, Actor: who, Target: req.Name,
-		Detail: map[string]any{"steps": len(steps), "schedule": req.ScheduleKind,
+		Detail: map[string]any{"steps": len(steps), "schedule": req.ScheduleKind, "timezone": zone,
 			"platform": targetOS, "group": groupID, "enabled": enabled, "wake_minutes": req.WakeMinutes},
 	})
 	saved, _ := s.store.GetPlaybook(r.Context(), req.ID)

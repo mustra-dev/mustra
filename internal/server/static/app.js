@@ -263,6 +263,26 @@ function fmtDay(v) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(day[1]));
 }
 
+// The time zone schedules are made in: this browser's, and the list to choose
+// another from. Some browsers name a zone nobody else knows when they cannot
+// tell it.
+const localZone = (z => (z && z !== "Etc/Unknown" ? z : "UTC"))((Intl.DateTimeFormat().resolvedOptions() || {}).timeZone);
+const allZones = (() => { let z = []; try { z = Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : []; } catch (e) {} for (const x of [localZone, "UTC"]) if (!z.includes(x)) z.unshift(x); return z; })();
+const zoneName = z => (z || "UTC").replaceAll("_", " ");
+
+// fillZones lists the time zones in a select and picks zone, which need not be
+// one this browser knows.
+function fillZones(sel, zone) {
+  const list = allZones.includes(zone) ? allZones : [zone, ...allZones];
+  sel.replaceChildren(...list.map(z => new Option(zoneName(z), z, false, z === zone)));
+}
+
+// localDateTimeValue is a moment as a datetime-local field wants it.
+function localDateTimeValue(iso) {
+  const d = new Date(iso);
+  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 function formatOn(iso, opts, withZone) {
   if (!iso) return "—";
   const d = new Date(iso);

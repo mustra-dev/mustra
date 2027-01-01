@@ -237,14 +237,15 @@
               <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option>
             </select>
           </div>
-          <div class="field" id="sched-field-time" hidden><label for="sched-time">Time (local)</label><input type="time" id="sched-time" value="03:00"></div>
+          <div class="field" id="sched-field-time" hidden><label for="sched-time">Time</label><input type="time" id="sched-time" value="03:00"></div>
+          <div class="field" id="sched-field-zone" hidden><label for="sched-zone">Time zone</label><select id="sched-zone"></select></div>
         </div>
         <p class="u-fs-meta u-c-text-muted" id="sched-edit-note" hidden>Saving makes you the schedule's author: it runs with your rights from then on. A rollout already under way keeps the rings it started with.</p>
         <div class="panel-actions u-m-0-0-10">
           <button class="primary u-w-auto" id="sched-add">Create schedule</button>
           <button class="secondary u-w-auto" id="sched-cancel" hidden>Cancel</button>
         </div>
-        <p class="u-fs-meta u-c-text-muted">Times are entered in your browser's local time and kept in UTC: when your clocks change, a daily or weekly schedule runs an hour earlier or later by them.</p>
+        <p class="u-fs-meta u-c-text-muted">A daily or weekly schedule keeps its time when the clocks of its time zone change. On the day they skip that time it runs as much later, and when the time comes twice it runs once.</p>
       </div>
     </div>
 
@@ -917,7 +918,6 @@ document.getElementById("devices-apply-selected").addEventListener("click", asyn
 
 // --- Deploy now ---
 
-function pad2(n) { return String(n).padStart(2, "0"); }
 
 function distinctTargets() {
   const agents = summary.agents || [];
@@ -1140,6 +1140,7 @@ function syncScheduleForm() {
   const kind = document.getElementById("sched-kind").value;
   document.getElementById("sched-field-runat").style.display = kind === "once" ? "" : "none";
   document.getElementById("sched-field-time").hidden = kind === "once";
+  document.getElementById("sched-field-zone").hidden = kind === "once";
   document.getElementById("sched-field-weekday").hidden = kind !== "weekly";
   document.getElementById("sched-warn-field").hidden = !document.getElementById("sched-restart").value;
 }
@@ -1185,20 +1186,6 @@ function setSelect(id, value, label) {
   sel.value = value;
 }
 
-// The inverse of localDailyToUTC and localWeeklyToUTC.
-function utcToLocal(timeStr, weekdayUTC) {
-  const [hh, mm] = (timeStr || "03:00").split(":").map(Number);
-  const d = new Date();
-  d.setUTCHours(hh, mm, 0, 0);
-  if (weekdayUTC != null) d.setUTCDate(d.getUTCDate() + (weekdayUTC - d.getUTCDay() + 7) % 7);
-  return { weekday: d.getDay(), time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}` };
-}
-
-function localDateTimeValue(iso) {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
 // fillScheduleForm puts a schedule in the form, or empties it for a new one
 // (null).
 function fillScheduleForm(s) {
@@ -1228,9 +1215,10 @@ function fillScheduleForm(s) {
   document.getElementById("sched-wake-field").hidden = !schedMayWake && !f.wake_minutes;
   document.getElementById("sched-kind").value = f.kind;
   document.getElementById("sched-runat").value = f.run_at ? localDateTimeValue(f.run_at) : "";
-  const local = f.time_of_day ? utcToLocal(f.time_of_day, f.kind === "weekly" ? f.weekday : null) : { time: "03:00", weekday: 0 };
-  document.getElementById("sched-time").value = local.time;
-  document.getElementById("sched-weekday").value = String(f.kind === "weekly" ? local.weekday : 0);
+  document.getElementById("sched-time").value = f.time_of_day || "03:00";
+  document.getElementById("sched-weekday").value = String(f.kind === "weekly" ? f.weekday : 0);
+  // A one-time schedule has no zone to keep if it is made to repeat.
+  fillZones(document.getElementById("sched-zone"), s && s.kind !== "once" ? s.timezone : localZone);
   syncScheduleForm();
 }
 
@@ -1243,24 +1231,9 @@ function editSchedule(id) {
   title.focus({ preventScroll: true });
 }
 document.getElementById("sched-cancel").addEventListener("click", () => fillScheduleForm(null));
+fillZones(document.getElementById("sched-zone"), localZone);
 
 const RESTART_WORDS = { if_required: "restarts if the updates need it", always: "always restarts" };
-
-function localDailyToUTC(timeStr) {
-  const [hh, mm] = timeStr.split(":").map(Number);
-  const d = new Date();
-  d.setHours(hh, mm, 0, 0);
-  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
-}
-
-function localWeeklyToUTC(weekdayLocal, timeStr) {
-  const [hh, mm] = timeStr.split(":").map(Number);
-  const d = new Date();
-  d.setHours(hh, mm, 0, 0);
-  const diff = (weekdayLocal - d.getDay() + 7) % 7;
-  d.setDate(d.getDate() + diff);
-  return { weekday: d.getUTCDay(), time_of_day: `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}` };
-}
 
 async function loadSchedules() {
   const resp = await fetch("/api/patches/schedules");
@@ -1273,8 +1246,8 @@ async function loadSchedules() {
 
 function describeSchedule(s) {
   if (s.kind === "once") return `Once at ${fmtTime(s.run_at)}`;
-  if (s.kind === "daily") return `Daily at ${s.time_of_day} UTC`;
-  if (s.kind === "weekly") return `Weekly on ${WEEKDAY_NAMES[s.weekday]} at ${s.time_of_day} UTC`;
+  if (s.kind === "daily") return `Daily at ${s.time_of_day} ${zoneName(s.timezone)}`;
+  if (s.kind === "weekly") return `Weekly on ${WEEKDAY_NAMES[s.weekday]} at ${s.time_of_day} ${zoneName(s.timezone)}`;
   return s.kind;
 }
 
@@ -1353,12 +1326,10 @@ document.getElementById("sched-add").addEventListener("click", async () => {
     const raw = document.getElementById("sched-runat").value;
     if (!raw) { alert("pick a date and time"); return; }
     body.run_at = new Date(raw).toISOString();
-  } else if (kind === "daily") {
-    body.time_of_day = localDailyToUTC(document.getElementById("sched-time").value);
-  } else if (kind === "weekly") {
-    const { weekday, time_of_day } = localWeeklyToUTC(parseInt(document.getElementById("sched-weekday").value, 10), document.getElementById("sched-time").value);
-    body.weekday = weekday;
-    body.time_of_day = time_of_day;
+  } else {
+    body.time_of_day = document.getElementById("sched-time").value;
+    body.timezone = document.getElementById("sched-zone").value;
+    if (kind === "weekly") body.weekday = Number(document.getElementById("sched-weekday").value);
   }
 
   const id = editingSchedule && editingSchedule.id;

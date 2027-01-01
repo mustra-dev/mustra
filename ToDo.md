@@ -46,6 +46,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
+- [ ] Give scheduled reports and YARA scans a time zone too. They are in UTC, as patch, software and playbook schedules were before 1.55.0: `maintenance.NextRun` takes the zone.
 - [ ] Run a published package whose installer leaves a program running on a real Windows desktop: since agent 1.37.0 it should stay open. Only Linux was run.
 
 ## Sensor examples

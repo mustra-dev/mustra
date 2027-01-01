@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -924,7 +925,7 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 		// The next run is computed and stored before launching. A playbook
 		// whose steps take longer than its interval must not pile up on
 		// itself, and a launch that fails must not leave it due forever.
-		next, err := computeNextRun(pb.ScheduleKind, pb.TimeOfDay, pb.Weekday, time.Now().UTC())
+		next, err := maintenance.NextRun(pb.ScheduleKind, pb.TimeOfDay, pb.Weekday, pb.Timezone, time.Now().UTC())
 		if err != nil {
 			s.logger.Warn("playbook: bad schedule", "playbook", pb.Name, "error", err)
 			next = nil

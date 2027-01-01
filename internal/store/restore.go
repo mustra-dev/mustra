@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/mdm"
 )
 
@@ -82,6 +84,10 @@ SELECT 1 FROM j`, []any{why}},
 WHERE state IN ('queued','sent','not_now') AND request_type <> $1`, []any{mdm.CmdDeclarativeManagement}},
 		{&out.Installs, `UPDATE provisioning_machines SET install_next_boot = false, updated_at = now() WHERE install_next_boot`, nil},
 	}
+	// Before the steps, which move a schedule by whole days of 24 hours.
+	if out.Recurring, err = moveZonedSchedules(ctx, tx); err != nil {
+		return nil, fmt.Errorf("settle restore: %w", err)
+	}
 	for _, st := range steps {
 		n, err := execCount(ctx, tx, st.sql, st.args...)
 		if err != nil {
@@ -101,9 +107,45 @@ func execCount(ctx context.Context, tx pgx.Tx, sql string, args ...any) (int64, 
 }
 
 // nextOccurrence moves an overdue daily or weekly schedule to its first
-// time in the future. Schedules are in UTC, where a day is 24 hours.
+// time in the future. It is for schedules in UTC, where a day is 24 hours;
+// moveZonedSchedules sees to the others.
 func nextOccurrence(kind string) string {
 	period := `(CASE ` + kind + ` WHEN 'weekly' THEN 604800 ELSE 86400 END)`
 	return `next_run_at + make_interval(secs => ` + period + ` * (floor(extract(epoch FROM now() - next_run_at) / ` + period + `) + 1))
 WHERE ` + kind + ` IN ('daily','weekly') AND next_run_at <= now()`
+}
+
+// moveZonedSchedules is nextOccurrence for the schedules in a time zone of
+// their own, whose days can have 23 or 25 hours.
+func moveZonedSchedules(ctx context.Context, tx pgx.Tx) (int64, error) {
+	type schedule struct {
+		ID, Kind, TimeOfDay string
+		Weekday             *int
+		Timezone            string
+	}
+	var moved int64
+	now := time.Now()
+	for table, kind := range map[string]string{"scheduled_actions": "kind", "patch_schedules": "kind", "playbooks": "schedule_kind"} {
+		rows, err := tx.Query(ctx, `SELECT id, `+kind+`, time_of_day, weekday, timezone FROM `+table+`
+WHERE timezone <> 'UTC' AND `+kind+` IN ('daily','weekly') AND next_run_at <= now()`)
+		if err != nil {
+			return 0, err
+		}
+		due, err := pgx.CollectRows(rows, pgx.RowToStructByPos[schedule])
+		if err != nil {
+			return 0, err
+		}
+		for _, d := range due {
+			next, err := maintenance.NextRun(d.Kind, d.TimeOfDay, d.Weekday, d.Timezone, now)
+			if err != nil {
+				continue // the steps after this move it by whole days
+			}
+			n, err := execCount(ctx, tx, `UPDATE `+table+` SET wake_started_at = NULL, next_run_at = $2 WHERE id = $1`, d.ID, next)
+			if err != nil {
+				return 0, err
+			}
+			moved += n
+		}
+	}
+	return moved, nil
 }

@@ -310,10 +310,11 @@ func (r *deployRunner) work(ctx context.Context) error {
 		if e != nil {
 			return e
 		}
-		if max(boot, r.st.RebootAt)-min(boot, r.st.RebootAt) <= sameBoot {
+		moved := max(boot, r.st.RebootAt)-min(boot, r.st.RebootAt) > sameBoot
+		if !r.st.RebootFrom.restartedSince(ctx, moved) {
 			return deployWait{"reboot_required", "Waiting for the required reboot"}
 		}
-		r.st.RebootAt = 0
+		r.st.RebootAt, r.st.RebootFrom = 0, bootMark{}
 		if e = r.checkpoint(); e != nil {
 			return e
 		}
@@ -401,7 +402,7 @@ func (r *deployRunner) work(ctx context.Context) error {
 			if e != nil {
 				return e
 			}
-			r.st.RebootAt = boot
+			r.st.RebootAt, r.st.RebootFrom = boot, markBoot(ctx)
 			r.st.Done[p.PackageID+":reboot"] = true
 			if e = r.checkpoint(); e != nil {
 				return e

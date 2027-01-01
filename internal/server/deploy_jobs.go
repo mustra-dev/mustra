@@ -799,6 +799,7 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 		j.Settings = settings
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	j.SentAt = time.Now().UTC()
 	command := proto.AgentCommand{Cmd: "run_deploy", Deploy: &j}
 	if record.CancelRequested {
 		command = proto.AgentCommand{Cmd: "cancel_deploy", ActionID: j.ID, Force: record.ForceCancel}
