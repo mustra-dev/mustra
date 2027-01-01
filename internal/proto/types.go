@@ -1169,6 +1169,11 @@ type AgentCommand struct {
 	// RevealFile is what to do with a file a finding names, for
 	// "reveal_file".
 	RevealFile *RevealFileJob `json:"reveal_file,omitempty"`
+	// SentAt is when the server sent a "notify_user" or "ask_user", by its
+	// own clock: what the deadline in it is measured from. Absent from a
+	// server before 1.56.0.
+	SentAt time.Time `json:"sent_at,omitzero"`
+
 	// Notify carries the message for "notify_user".
 	Notify *EndUserNotification `json:"notify,omitempty"`
 
@@ -2405,5 +2410,8 @@ type JITAccountJob struct {
 	Password      string    `json:"password,omitempty"`
 	AuthorizedKey string    `json:"authorized_key,omitempty"`
 	ExpiresAt     time.Time `json:"expires_at"`
-	SessionID     string    `json:"session_id,omitempty"`
+	// SentAt is the server's time as it sends the job, by which an endpoint
+	// whose clock is off works out its own deadline (agent 1.46.0).
+	SentAt    time.Time `json:"sent_at,omitzero"`
+	SessionID string    `json:"session_id,omitempty"`
 }

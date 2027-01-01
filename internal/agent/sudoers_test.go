@@ -41,6 +41,34 @@ func TestSudoersGrants(t *testing.T) {
 	}
 }
 
+// openSUSE and SLES ship a rule for ALL that asks for root's password.
+func TestSudoersRuleForEverybody(t *testing.T) {
+	const suse = "ALL   ALL=(ALL) ALL   # WARNING! Only use this together with 'Defaults targetpw'!\nroot ALL=(ALL) ALL\n"
+	for _, c := range []struct {
+		name, text string
+		everybody  bool
+	}{
+		{"as SUSE ships it", "Defaults targetpw   # ask for the password of the target user i.e. root\n" + suse, false},
+		{"root's password", "Defaults env_reset, rootpw\n" + suse, false},
+		{"their own password", suse, true},
+		{"switched off again", "Defaults targetpw\n" + suse + "Defaults !targetpw\n", true},
+		{"for one user only", "Defaults:ana targetpw\n" + suse, true},
+		{"without a password", "Defaults targetpw\nALL ALL=(ALL) NOPASSWD: ALL\nroot ALL=(ALL) ALL\n", true},
+	} {
+		base := filepath.Join(t.TempDir(), "sudoers")
+		if err := os.WriteFile(base, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		root, all := false, false
+		for _, g := range sudoersGrants(base) {
+			root, all = root || g.name == "root", all || g.name == "ALL"
+		}
+		if !root || all != c.everybody {
+			t.Errorf("%s: root %v, ALL %v", c.name, root, all)
+		}
+	}
+}
+
 func FuzzSudoersList(f *testing.F) {
 	f.Add(`a, "b c" , d\ e ALL=(ALL) ALL`)
 	f.Add("%:x : B = \\")

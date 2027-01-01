@@ -796,6 +796,7 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		}
 		msg := *cmd.Notify
 		msg.RunID, msg.ActionID = cmd.RunID, cmd.ActionID
+		msg.Deadline = localDeadline(msg.Deadline, cmd.SentAt, time.Now())
 		a.showNotification(ctx, &msg)
 		return proto.AgentCommandResult{OK: true, Output: "notification shown"}
 
@@ -807,6 +808,7 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		}
 		sv := *cmd.Survey
 		sv.RunID, sv.ActionID = cmd.RunID, cmd.ActionID
+		sv.Deadline = localDeadline(sv.Deadline, cmd.SentAt, time.Now())
 		a.showSurvey(ctx, &sv)
 		return proto.AgentCommandResult{OK: true, Output: "survey shown"}
 	case "run_software":

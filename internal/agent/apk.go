@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -14,10 +15,9 @@ import (
 // Alpine's package manager, apk. Installed packages come from its database
 // file rather than a command (it is plain text, and apk has no stable
 // machine-readable listing); pending updates from `apk version -l '<'`,
-// which compares against the index apk last fetched without fetching
-// again, as the apt path does.
+// which compares against the index apk last fetched (refreshAPKIndex).
 
-const apkInstalledDB = "/lib/apk/db/installed"
+var apkInstalledDB = "/lib/apk/db/installed"
 
 // apkPresent reports whether this host's packages are apk's.
 func apkPresent() bool {
@@ -91,9 +91,41 @@ func apkApps(pkgs []apkPackage) []proto.InstalledApp {
 	return apps
 }
 
-// collectPatchesAPK lists the installed packages the cached index has a
-// newer version of.
+// apkRefreshEvery is how old the index may get, which is apk 3's own limit.
+const apkRefreshEvery = 4 * time.Hour
+
+// apkRefreshed is when this process last refreshed the index.
+var apkRefreshed struct {
+	sync.Mutex
+	at time.Time
+}
+
+// refreshAPKIndex does what nothing else on Alpine before 3.23 does: without
+// it a host shows no updates until somebody runs apk update there.
+func refreshAPKIndex(ctx context.Context) error {
+	apkRefreshed.Lock()
+	defer apkRefreshed.Unlock()
+	if !apkRefreshed.at.IsZero() && time.Since(apkRefreshed.at) < apkRefreshEvery {
+		return nil
+	}
+	uctx, cancel := context.WithTimeout(ctx, apkUpdateTimeout)
+	defer cancel()
+	if out, err := exec.CommandContext(uctx, "apk", "--wait", "30", "--no-progress", "update").CombinedOutput(); err != nil {
+		for line := range strings.Lines(string(out)) {
+			if strings.HasPrefix(line, "WARNING:") || strings.HasPrefix(line, "ERROR:") {
+				return fmt.Errorf("apk update: %w: %s", err, strings.TrimSpace(line))
+			}
+		}
+		return fmt.Errorf("apk update: %w", err)
+	}
+	apkRefreshed.at = time.Now()
+	return nil
+}
+
+// collectPatchesAPK lists the installed packages the index has a newer
+// version of.
 func collectPatchesAPK(ctx context.Context) ([]proto.PatchInfo, error) {
+	stale := refreshAPKIndex(ctx)
 	raw, err := os.ReadFile(apkInstalledDB)
 	if err != nil {
 		return nil, err
@@ -102,7 +134,13 @@ func collectPatchesAPK(ctx context.Context) ([]proto.PatchInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("apk version: %w", err)
 	}
-	return parseApkVersion(string(out), parseApkInstalled(string(raw))), nil
+	patches := parseApkVersion(string(out), parseApkInstalled(string(raw)))
+	// apk compares with whatever index it has, or with none, and calls both
+	// a success. What it found is still true; "nothing" is not.
+	if stale != nil && len(patches) == 0 {
+		return nil, stale
+	}
+	return patches, nil
 }
 
 // parseApkVersion reads `apk version -l '<'`: "name-oldversion < newversion"

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -264,6 +265,19 @@ func directoryLinux(ctx context.Context) proto.DirectoryInfo {
 	return d
 }
 
+// macPerson is the owner of a Mac's display, or empty when that is not a
+// person: nobody is signed in, or Setup Assistant runs.
+func macPerson(name string) string {
+	switch name {
+	case "root", macSetupUser, "loginwindow":
+		return ""
+	}
+	return name
+}
+
+// macSetupUser is who Setup Assistant runs as.
+const macSetupUser = "_mbsetupuser"
+
 func directoryDarwin(ctx context.Context) proto.DirectoryInfo {
 	d := proto.DirectoryInfo{Kind: "workgroup"}
 	if out, err := exec.CommandContext(ctx, "dsconfigad", "-show").Output(); err == nil {
@@ -280,9 +294,9 @@ func directoryDarwin(ctx context.Context) proto.DirectoryInfo {
 			}
 		}
 	}
-	names := signedInNames(ctx)
+	names := slices.DeleteFunc(signedInNames(ctx), func(n string) bool { return n == macSetupUser })
 	if out, err := exec.CommandContext(ctx, "stat", "-f%Su", "/dev/console").Output(); err == nil {
-		if c := strings.TrimSpace(string(out)); c != "" && c != "root" && !containsFold(names, c) {
+		if c := macPerson(strings.TrimSpace(string(out))); c != "" && !containsFold(names, c) {
 			names = append(names, c)
 		}
 	}

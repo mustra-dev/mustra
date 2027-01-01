@@ -120,8 +120,14 @@ func (h *heartbeatIngest) take(msg jetstream.Msg) {
 		_ = msg.Term()
 		return
 	}
+	// Heard from when the broker took it, not when the endpoint's clock says:
+	// with a slow clock it would be offline for as long as the clock is wrong.
+	at := hb.Timestamp
+	if meta, err := msg.Metadata(); err == nil && !meta.Timestamp.IsZero() {
+		at = meta.Timestamp
+	}
 	h.mu.Lock()
-	h.batch.add(id, hb.Timestamp, msg)
+	h.batch.add(id, at, msg)
 	full := h.batch.n >= heartbeatMaxHeld/4
 	h.mu.Unlock()
 	if full {

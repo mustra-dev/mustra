@@ -75,6 +75,9 @@ func (s *Server) commandAgent(ctx context.Context, agentID string, payload []byt
 // askAgent is commandAgent for a command that is answered at once. An error
 // is an endpoint that did not answer, and reads as noReplyReason.
 func (s *Server) askAgent(ctx context.Context, agentID string, cmd proto.AgentCommand, wait time.Duration) (res proto.AgentCommandResult, err error) {
+	if cmd.Notify != nil || cmd.Survey != nil {
+		cmd.SentAt = time.Now().UTC()
+	}
 	payload, err := json.Marshal(cmd)
 	if err != nil {
 		return res, err

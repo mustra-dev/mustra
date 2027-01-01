@@ -107,6 +107,7 @@ type Agent struct {
 
 	deployMu sync.Mutex
 	jitMu    sync.Mutex
+	jitSwept time.Time // last look of the sweep, which alone uses it
 	// quarantineMu serialises quarantine changes (quarantine.go); held for
 	// the whole apply-verify-rollback, so a release cannot interleave.
 	quarantineMu sync.Mutex

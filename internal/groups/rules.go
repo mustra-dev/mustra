@@ -472,7 +472,9 @@ func (r Rule) matches(d Device) bool {
 		return Matches(d, g.Rules, g.All)
 	}
 	if r.Op == "same_row" {
-		if r.Validate() != nil {
+		// As a question: where a field may be used is decided when a rule is
+		// saved or asked, and a refusal here would read as "no match".
+		if r.ValidateQuestion() != nil {
 			return false
 		}
 		sensor, _, _ := strings.Cut(r.Field, ".")

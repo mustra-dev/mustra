@@ -130,3 +130,45 @@ func TestRestartWatchNoRestart(t *testing.T) {
 		t.Fatalf("got %+v", v)
 	}
 }
+
+// An endpoint whose clock is hours off restarted in time. Its boot time by
+// that clock lies before the job or hours ahead, and the job was closed as
+// "did not restart".
+func TestRestartWatchEndpointClockOff(t *testing.T) {
+	for name, off := range map[string]time.Duration{"right": 0, "behind": -3 * time.Hour, "ahead": 5 * time.Hour} {
+		w := kernelWatch(false)
+		w.BootBefore = ptr(w.BootTime.Add(off))
+		boot := watchT0.Add(3 * time.Minute)
+		now := boot.Add(time.Minute)
+		w.BootTime, w.LastHeartbeat = ptr(boot.Add(off)), ptr(now.Add(-5*time.Second))
+		v := judgeRestartWatch(w, now, silence)
+		if v.State != "stabilizing" || v.BootedAt == nil || v.BootedAt.Before(boot) || v.BootedAt.After(now) {
+			t.Errorf("%s: %+v", name, v)
+			continue
+		}
+		w.BootedAt = v.BootedAt
+		now = v.BootedAt.Add(patchStabilityWindow + 20*time.Second)
+		w.LastHeartbeat = ptr(now.Add(-5 * time.Second))
+		if v := judgeRestartWatch(w, now, silence); v.State != "healthy" {
+			t.Errorf("%s: stayed up, judged %+v", name, v)
+		}
+	}
+}
+
+// A clock that is ahead puts the boot the endpoint was on all along after the
+// job. That is no restart.
+func TestRestartWatchOldBootAfterTheJob(t *testing.T) {
+	w := kernelWatch(true)
+	w.BootTime = ptr(watchT0.Add(time.Minute))
+	w.BootBefore = ptr(w.BootTime.Add(time.Second)) // uptime is in whole seconds
+	now := watchT0.Add(5 * time.Minute)
+	w.LastHeartbeat = ptr(now)
+	if v := judgeRestartWatch(w, now, silence); v.State != "" {
+		t.Fatalf("taken for a restart: %+v", v)
+	}
+	now = w.CheckinDeadline.Add(time.Minute)
+	w.LastHeartbeat = ptr(now)
+	if v := judgeRestartWatch(w, now, silence); v.State != "not_restarted" {
+		t.Fatalf("got %+v", v)
+	}
+}
