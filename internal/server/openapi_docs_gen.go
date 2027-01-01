@@ -1893,10 +1893,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listAnomaliesResponse": {
 		Doc: "listAnomaliesResponse is what GET /api/anomalies answers.",
 		Fields: map[string]string{
-			"Learning":    "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
-			"Suppressed":  "Suppressed is how many anomalies a suppression hides (listed only with suppressed=1).",
-			"SustainMins": "SustainMins is the default; each metric carries its own.",
-			"Tracked":     "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
+			"Acknowledged": "Acknowledged is how many of the open ones listed somebody acknowledged.",
+			"Learning":     "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
+			"Suppressed":   "Suppressed is how many open anomalies a suppression hides (listed only with suppressed=1).",
+			"SustainMins":  "SustainMins is the default; each metric carries its own.",
+			"Tracked":      "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
+			"Truncated":    "Truncated is set when there are more than are listed: the open ones come first, then the newest.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAnomalySuppressionsResponse": {
@@ -1941,6 +1943,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listComputerGroupsResponse": {
 		Doc: "listComputerGroupsResponse is what GET /api/groups answers.",
+		Fields: map[string]string{
+			"Unread": "Unread are the endpoints with data the groups' rules ask about that could not be read, so those rules do not match them. Left out when there is none.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listContentSetsResponse": {
 		Doc: "listContentSetsResponse is what GET /api/content-sets answers.",
@@ -2904,6 +2909,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.previewComputerGroupResponse": {
 		Doc: "previewComputerGroupResponse is what POST /api/groups/preview answers.",
+		Fields: map[string]string{
+			"Unread": "Unread are the endpoints with data the rules ask about that could not be read, so those rules do not match them. Left out when there is none.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.previewUploadResponse": {
 		Doc: "previewUploadResponse is what POST /api/certificates/upload/preview answers.",
@@ -4201,6 +4209,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Reason": "Reason says why its packages were not, or not all, looked up.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.unreadSnapshots": {
+		Doc: "unreadSnapshots is an endpoint with data the rules ask about and that could not be read: the rules do not match it, whatever is on it.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.unsupportedRule": {
 		Doc: "unsupportedRule is a check rule the endpoint engine will not evaluate.",

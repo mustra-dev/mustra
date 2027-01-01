@@ -40,6 +40,9 @@ type Device struct {
 	Sensors           map[string][]map[string]any
 	SensorStatus      map[string]map[string]string
 	HistoricalSensors map[string][]map[string]any
+	// Unread are the sensors whose stored snapshot could not be read. Rules
+	// on them match nothing, as for an endpoint that never reported them.
+	Unread []string
 	// Groups are the names of the computer groups the device is in, set for
 	// a question that asks about them.
 	Groups []string
