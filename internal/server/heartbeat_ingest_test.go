@@ -23,6 +23,12 @@ func publishHeartbeat(t *testing.T, s *Server, subjectAgent, bodyAgent string, a
 	}
 }
 
+// heardAt reports whether an agent's last heartbeat is dated by the broker,
+// seconds after it was sent at sent.
+func heardAt(at *time.Time, sent time.Time) bool {
+	return at != nil && at.Sub(sent) > -time.Second && at.Sub(sent) < 20*time.Second
+}
+
 func heartbeatInfo(t *testing.T, s *Server) *jetstream.ConsumerInfo {
 	t.Helper()
 	cons, err := s.js.Consumer(context.Background(), bnats.AgentStreamName, "server-heartbeat")
@@ -83,7 +89,7 @@ func TestHeartbeatsAreRecordedTogether(t *testing.T) {
 	}
 	for id, a := range agentRecords(t, s.store) {
 		for _, want := range ids {
-			if id == want && (a.LastHeartbeat == nil || !a.LastHeartbeat.Equal(now) || !a.Online) {
+			if id == want && (!heardAt(a.LastHeartbeat, now) || !a.Online) {
 				t.Errorf("%s: last heartbeat %v online %v, want %v", id, a.LastHeartbeat, a.Online, now)
 			}
 		}
@@ -95,6 +101,31 @@ func TestHeartbeatsAreRecordedTogether(t *testing.T) {
 	}
 	if info := heartbeatInfo(t, s); info.NumRedelivered != 0 {
 		t.Errorf("%d heartbeats delivered again", info.NumRedelivered)
+	}
+}
+
+// An endpoint is online while it is heard from, whatever its clock says.
+func TestHeartbeatFromAWrongClock(t *testing.T) {
+	s, ids := sensorIngestFixture(t, 3)
+	h, err := s.consumeHeartbeats(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	start := time.Now()
+	for i, off := range []time.Duration{0, -3 * time.Hour, 5 * time.Hour} {
+		publishHeartbeat(t, s, ids[i], ids[i], start.Add(off))
+	}
+	eventually(t, "the heartbeats to be answered", func() bool {
+		info := heartbeatInfo(t, s)
+		return info.Delivered.Consumer == uint64(len(ids)) && info.NumAckPending == 0
+	})
+	records := agentRecords(t, s.store)
+	for _, id := range ids {
+		a := records[id]
+		if !heardAt(a.LastHeartbeat, start) || !a.Online {
+			t.Errorf("%s: last heartbeat %v online %v", id, a.LastHeartbeat, a.Online)
+		}
 	}
 }
 
@@ -126,7 +157,7 @@ func TestStoppingServerFlushesHeartbeats(t *testing.T) {
 	}
 	records := agentRecords(t, s.store)
 	for _, id := range ids {
-		if at := records[id].LastHeartbeat; at == nil || !at.Equal(now) {
+		if at := records[id].LastHeartbeat; !heardAt(at, now) {
 			t.Errorf("%s: last heartbeat %v, want %v", id, at, now)
 		}
 	}
@@ -165,7 +196,7 @@ func TestFailedHeartbeatBatchIsRetried(t *testing.T) {
 	eventually(t, "the heartbeats to be recorded", func() bool {
 		records := agentRecords(t, good)
 		for _, id := range ids {
-			if at := records[id].LastHeartbeat; at == nil || !at.Equal(now) {
+			if at := records[id].LastHeartbeat; !heardAt(at, now) {
 				return false
 			}
 		}
