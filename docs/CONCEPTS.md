@@ -296,7 +296,7 @@ by guessing from a file name when better evidence exists:
 | Maven | `META-INF/maven/*/*/pom.properties` inside jar/war/ear, then `MANIFEST.MF`, then the file name; jars nested inside jars are opened in memory up to three levels deep |
 | Go | the build information compiled into every Go binary (`debug/buildinfo`): main module, dependencies and the standard library version |
 | NuGet | `*.deps.json` of .NET applications |
-| RubyGems | `specifications/*.gemspec` |
+| RubyGems | `specifications/*.gemspec`, and `specifications/default/*.gemspec` for the gems that come with Ruby (agent 1.49.0) |
 | Packagist (PHP) | `vendor/composer/installed.json` |
 | crates.io (Rust) | the dependency list `cargo auditable` stores in a program (the `.dep-v0` section). Only crates from crates.io: the program itself, and crates from git or a private registry, may share a name with an unrelated crate there |
 | Conda | `conda-meta/*.json` in an environment. Listed only, since OSV has no Conda ecosystem to match against |

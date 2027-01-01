@@ -379,7 +379,7 @@ func (s *sbomScanner) file(path, name string, d fs.DirEntry) error {
 		return s.javaArchiveFile(path)
 	case strings.HasSuffix(lower, ".deps.json"):
 		return s.dotnetDeps(path)
-	case strings.HasSuffix(lower, ".gemspec") && filepath.Base(filepath.Dir(path)) == "specifications":
+	case strings.HasSuffix(lower, ".gemspec") && gemHome(path) != "":
 		return s.rubyGemspec(path)
 	}
 	if s.image != nil && d.Type().IsRegular() && sbomExecBit(d) || s.image == nil && sbomMaybeExecutable(lower, d) {

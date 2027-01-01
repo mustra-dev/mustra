@@ -83,6 +83,9 @@ func sbomFixture(t *testing.T) string {
 		`{"libraries":{"MyApp/1.0.0":{"type":"project"},"Newtonsoft.Json/12.0.1":{"type":"package"}}}`)
 	writeFile(t, filepath.Join(root, "var", "gems", "specifications", "rack-2.2.3.gemspec"),
 		"Gem::Specification.new do |s|\n  s.name = \"rack\".freeze\n  s.version = \"2.2.3\"\n  s.licenses = [\"MIT\".freeze]\nend\n")
+	// A gem that comes with Ruby itself is listed in a directory of its own.
+	writeFile(t, filepath.Join(root, "var", "gems", "specifications", "default", "json-2.7.2.gemspec"),
+		"Gem::Specification.new do |s|\n  s.name = \"json\".freeze\n  s.version = \"2.7.2\".freeze\nend\n")
 
 	// A Go binary: this test binary carries build info.
 	exe, err := os.Executable()
@@ -146,6 +149,7 @@ func TestSBOMScanFindsEveryEcosystem(t *testing.T) {
 		{"Maven", "commons-text", "1.9"},
 		{"NuGet", "Newtonsoft.Json", "12.0.1"},
 		{"RubyGems", "rack", "2.2.3"},
+		{"RubyGems", "json", "2.7.2"},
 		{"Go", "stdlib", ""},
 	}
 	for _, w := range want {
@@ -182,6 +186,11 @@ func TestSBOMScanFindsEveryEcosystem(t *testing.T) {
 	}
 	if r := findComp(rep.Components, "PyPI", "requests"); r.Owner != filepath.Join(root, "opt", "venv") || r.PURL != "pkg:pypi/requests@2.31.0" {
 		t.Errorf("requests: %+v", r)
+	}
+	for _, name := range []string{"rack", "json"} {
+		if c := findComp(rep.Components, "RubyGems", name); c == nil || c.Owner != filepath.Join(root, "var", "gems") {
+			t.Errorf("%s: %+v", name, c)
+		}
 	}
 	if findComp(rep.Components, "Go", "stdlib").Owner == "" {
 		t.Error("Go stdlib without its binary as owner")
