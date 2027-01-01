@@ -47,15 +47,14 @@ func (s *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, changes c
 	for {
 		select {
 		case err := <-done:
-			// The agent returned on its own. Report Stopped with a
-			// non-zero exit code so the SCM's restart policy (configured
-			// by install.ps1) kicks in.
+			// The agent returned on its own. svc reports Stopped with the
+			// exit code returned here, which is what the SCM's restart policy
+			// (configured by install.ps1) acts on. Reporting Stopped from
+			// here says it stopped without an error, and nothing restarts it.
 			if err != nil {
 				s.logger.Error("agent exited with error", "error", err)
-				changes <- svc.Status{State: svc.Stopped}
 				return false, 1
 			}
-			changes <- svc.Status{State: svc.Stopped}
 			return false, 0
 
 		case c := <-r:
@@ -66,7 +65,6 @@ func (s *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, changes c
 				changes <- svc.Status{State: svc.StopPending}
 				cancel()
 				<-done // let the agent close NATS and flush its outbox
-				changes <- svc.Status{State: svc.Stopped}
 				return false, 0
 			}
 		}
