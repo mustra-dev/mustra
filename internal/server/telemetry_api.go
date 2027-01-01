@@ -121,6 +121,15 @@ func (s *Server) handlePutTelemetry(w http.ResponseWriter, r *http.Request) {
 	t.Labels.Groups = groups
 	ctx := r.Context()
 	u := auth.CurrentUser(ctx)
+	old, err := s.readTelemetrySettings(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if old.RemoteWrite.SecretSet && t.RemoteWrite.Secret == "" && !t.RemoteWrite.ClearSecret && t.RemoteWrite.URL != "" && !sameServer(old.RemoteWrite.URL, t.RemoteWrite.URL) {
+		http.Error(w, "enter the remote_write password again to use it with a different server", http.StatusBadRequest)
+		return
+	}
 	switch {
 	case t.RemoteWrite.ClearSecret:
 		if err := s.store.SetSetting(ctx, settingTelemetryRemoteWriteSecret, "", u.Username); err != nil {
@@ -146,7 +155,7 @@ func (s *Server) handlePutTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, auditEvent{Action: "telemetry.settings", Actor: u.Username, Target: "telemetry", Severity: "notice",
 		Detail: map[string]any{"metrics": t.Metrics.Enabled, "interval_seconds": t.Metrics.IntervalSeconds,
-			"remote_write": t.RemoteWrite.Enabled, "remote_write_url": t.RemoteWrite.URL, "scrape": t.Scrape.Enabled,
+			"remote_write": t.RemoteWrite.Enabled, "remote_write_host": urlHost(t.RemoteWrite.URL), "scrape": t.Scrape.Enabled,
 			"groups": len(t.Metrics.GroupIDs), "collectors": t.Metrics.Collectors,
 			"job": t.Labels.Job, "extra_labels": t.Labels.Extra, "group_labels": t.Labels.Groups}})
 	writeJSONResponse(w, s.telemetryResponse(ctx))

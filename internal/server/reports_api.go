@@ -319,7 +319,7 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), auditEvent{
 		Action: action, Actor: who, Target: req.Name,
 		Detail: map[string]any{"sections": len(sections), "schedule": req.ScheduleKind,
-			"destination": req.Destination, "target": req.Target, "enabled": enabled},
+			"destination": req.Destination, "target": auditTarget(req.Destination, req.Target), "enabled": enabled},
 	})
 	saved, _ := s.store.GetReport(r.Context(), req.ID)
 	writeJSONResponse(w, saveReportResponse{Report: saved})
@@ -462,7 +462,7 @@ func (s *Server) handleRunReport(w http.ResponseWriter, r *http.Request) {
 	if deliver {
 		s.audit(ctx, auditEvent{
 			Action: "report.deliver", Actor: who, Target: rep.Name, Severity: "notice",
-			Detail: map[string]any{"destination": rep.Destination, "target": rep.Target,
+			Detail: map[string]any{"destination": rep.Destination, "target": auditTarget(rep.Destination, rep.Target),
 				"delivered": run.Delivered, "rows": run.RowCount},
 		})
 	}

@@ -37,10 +37,18 @@ func watchedFolder(root string) (string, bool) {
 	if err != nil {
 		return root, false
 	}
-	for _, sys := range []string{"/proc", "/sys", "/dev"} {
-		if resolved == sys || strings.HasPrefix(resolved, sys+"/") {
-			return root, false
-		}
+	if onSystemFS(resolved) {
+		return root, false
 	}
 	return to, true
+}
+
+// onSystemFS reports a path on one of the system's own filesystems.
+func onSystemFS(resolved string) bool {
+	for _, sys := range []string{"/proc", "/sys", "/dev"} {
+		if resolved == sys || strings.HasPrefix(resolved, sys+"/") {
+			return true
+		}
+	}
+	return false
 }

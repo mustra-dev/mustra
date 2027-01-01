@@ -89,17 +89,18 @@ func (r *recorder) journalLogons(ctx context.Context) {
 			sc.Buffer(buf, 1<<20)
 			for sc.Scan() {
 				var entry struct {
-					Cursor   string `json:"__CURSOR"`
-					Comm     string `json:"_COMM"`
-					Message  any    `json:"MESSAGE"`
-					Realtime string `json:"__REALTIME_TIMESTAMP"`
+					Cursor  string          `json:"__CURSOR"`
+					Comm    string          `json:"_COMM"`
+					Message json.RawMessage `json:"MESSAGE"`
 				}
 				if json.Unmarshal(sc.Bytes(), &entry) != nil {
 					continue
 				}
 				cursor = entry.Cursor
-				msg, _ := entry.Message.(string)
-				if ev, ok := logonFromJournal(entry.Comm, msg); ok {
+				// journalText, because a control character in the message makes
+				// it a list of bytes: with one in its arguments, a sudo
+				// command was not recorded.
+				if ev, ok := logonFromJournal(entry.Comm, journalText(entry.Message)); ok {
 					r.emit(ev)
 				}
 			}

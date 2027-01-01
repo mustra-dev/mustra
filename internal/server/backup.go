@@ -41,11 +41,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -161,11 +164,46 @@ func backupDir() string {
 	return "/var/lib/mustra/output/backups"
 }
 
-// pgToolEnv hands the connection string to pg_dump/psql through the
+// pgToolEnv hands the database password to pg_dump/psql through the
 // environment rather than the command line, so it cannot be read out of the
 // process table by anything else on the host.
+// pgToolDSN is the rest of it.
 func pgToolEnv(dsn string) []string {
-	return append(os.Environ(), "PGCONNECT_TIMEOUT=10", "MUSTRA_PG_DSN="+dsn)
+	env := append(os.Environ(), "PGCONNECT_TIMEOUT=10")
+	if cfg, err := pgconn.ParseConfig(dsn); err == nil && cfg.Password != "" {
+		env = append(env, "PGPASSWORD="+cfg.Password)
+	}
+	return env
+}
+
+var (
+	dsnQueryPassword = regexp.MustCompile(`([?&])password=[^&#]*&?`)
+	dsnPair          = regexp.MustCompile(`(\w+)\s*=\s*('(?:[^'\\]|\\.)*'|(?:[^\s\\]|\\.)*)`)
+)
+
+// pgToolDSN is the connection string without its password, for the command
+// line. Both forms are cut rather than parsed and written again, so that
+// every other option reaches the tools as the operator wrote it.
+func pgToolDSN(dsn string) string {
+	scheme, rest, isURL := strings.Cut(dsn, "://")
+	if !isURL || (scheme != "postgres" && scheme != "postgresql") {
+		return strings.TrimSpace(dsnPair.ReplaceAllStringFunc(dsn, func(pair string) string {
+			if key := dsnPair.FindStringSubmatch(pair)[1]; key == "password" {
+				return ""
+			}
+			return pair
+		}))
+	}
+	authority, tail := rest, ""
+	if i := strings.IndexAny(rest, "/?"); i >= 0 {
+		authority, tail = rest[:i], rest[i:]
+	}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		user, _, _ := strings.Cut(authority[:at], ":")
+		authority = user + authority[at:]
+	}
+	tail = strings.TrimRight(dsnQueryPassword.ReplaceAllString(tail, "$1"), "?&")
+	return scheme + "://" + authority + tail
 }
 
 // backupContents is what goes into a backup besides the database.
@@ -304,7 +342,7 @@ func (s *Server) writeDatabaseDump(ctx context.Context, tw *tar.Writer) (string,
 	// whatever role the target uses rather than demanding the source's.
 	cmd := exec.CommandContext(ctx, "pg_dump",
 		"--clean", "--if-exists", "--no-owner", "--no-privileges", "--format=plain",
-		"--dbname", s.cfg.PostgresDSN)
+		"--dbname", pgToolDSN(s.cfg.PostgresDSN))
 	cmd.Env = pgToolEnv(s.cfg.PostgresDSN)
 	cmd.Stdout = dump
 	var stderr strings.Builder
@@ -703,7 +741,7 @@ func (s *Server) applyDump(ctx context.Context, file string) error {
 	// drop. Those connections are going away when this process exits in a
 	// moment anyway, so close them now rather than deadlocking against
 	// ourselves.
-	term := exec.CommandContext(ctx, "psql", "--dbname", s.cfg.PostgresDSN, "-v", "ON_ERROR_STOP=1", "-c",
+	term := exec.CommandContext(ctx, "psql", "--dbname", pgToolDSN(s.cfg.PostgresDSN), "-v", "ON_ERROR_STOP=1", "-c",
 		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity "+
 			"WHERE datname = current_database() AND pid <> pg_backend_pid()")
 	term.Env = pgToolEnv(s.cfg.PostgresDSN)

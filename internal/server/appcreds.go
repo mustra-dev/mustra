@@ -357,6 +357,10 @@ func (s *Server) handleSaveAppCredConnection(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		c.ID, c.Kind = old.ID, old.Kind
+		if strings.TrimSpace(b.SecretValue) == "" && !sameServer(old.Config["url"], c.Config["url"]) {
+			http.Error(w, "enter the secret again to use it with a different server", http.StatusBadRequest)
+			return
+		}
 	}
 	if appCredKinds[c.Kind] == "" || c.Kind == "manual" {
 		http.Error(w, "choose a provider", http.StatusBadRequest)
