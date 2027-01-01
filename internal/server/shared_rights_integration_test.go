@@ -327,3 +327,18 @@ func TestPushingToAnEndpointNeedsRightsOverIt(t *testing.T) {
 		}
 	}
 }
+
+// What the Self Service window looks like is one setting for every endpoint.
+func TestSelfServiceWindowSettingsTakeTheWholeFleet(t *testing.T) {
+	f := newRightsFixture(t)
+	was, _ := f.st.GetSetting(f.ctx, settingSelfServiceBranding)
+	help, _ := f.st.GetSetting(f.ctx, settingSelfServiceHelp)
+	f.after(func(ctx context.Context) {
+		_ = f.st.SetSetting(ctx, settingSelfServiceBranding, was, "test")
+		_ = f.st.SetSetting(ctx, settingSelfServiceHelp, help, "test")
+	})
+	f.refused("its look", "PUT /api/selfservice/branding", `{"app_name":"x"}`)
+	f.refused("its help form", "PUT /api/selfservice/help", `{"enabled":false}`)
+	f.op = f.user(auth.PermFleetRead, auth.PermDeployManage)
+	f.allowed("its help form, over the whole fleet", "PUT /api/selfservice/help", `{"enabled":true}`)
+}

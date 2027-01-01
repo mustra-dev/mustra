@@ -284,6 +284,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"DELETE /api/certificates/apps/connections/{id}": {Resolve: overShared("id",
 			"this connection's credentials are already pushed to", (*Server).credConnectionReach)},
 		"DELETE /api/asset-attributes/{id}": {Resolve: overShared("id", "this attribute is already set on", (*Server).attributeReach)},
+		// The Self Service window is the same on every endpoint.
+		"PUT /api/selfservice/branding": {Resolve: definition(fleetOnly)},
+		"PUT /api/selfservice/help":     {Resolve: definition(fleetOnly)},
 		// A push to a host that has the agent installs it again, as root.
 		"POST /api/deploy/push": {Resolve: resolvePush},
 
