@@ -295,6 +295,11 @@ the operator explicitly allowed a downgrade for that one endpoint, swaps the
 binary atomically and rolls back if the new build does not start and reach the
 console within three minutes. No install script is run to update.
 
+If you replace that key, endpoints refuse updates signed with the new one until
+you run an install command with a new token on them, which brings them the key
+(agent 1.43.0; an older agent has to be uninstalled first). Keep
+`MUSTRA_AGENT_SIGNING_KEY` with your backups so that you never have to.
+
 **Revoking** an endpoint: `POST /api/agents/<id>/revoke-credential` (deploy.manage);
 see [Disconnecting revoked agents at once](#disconnecting-revoked-agents-at-once).
 To bring the machine back, run the install command with a new token on it: it
