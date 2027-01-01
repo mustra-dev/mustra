@@ -334,6 +334,18 @@ WHERE status = 'pending' AND finished_at IS NULL AND kind LIKE 'software\_%'
 	return tag.RowsAffected(), nil
 }
 
+// CloseLostPatchQueue closes the patch jobs whose turn had not come when the
+// server stopped. They read "no_response", which is how a ring counts the
+// endpoints it did not get to.
+func (s *Store) CloseLostPatchQueue(ctx context.Context, detail string) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = 'no_response', detail = $1, finished_at = now()
+WHERE status = 'pending' AND finished_at IS NULL AND kind = 'patch_apply'`, detail)
+	if err != nil {
+		return 0, fmt.Errorf("close lost patch queue: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // StartAgentActionOnce records an action unless its ID is already there, and
 // reports whether it did. A caller that derives the ID from what it is about
 // to do gets a guard that outlives the process: the row says it was done.

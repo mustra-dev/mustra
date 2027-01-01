@@ -168,7 +168,7 @@ func (s *Store) StartAgentActionWithStatus(ctx context.Context, a AgentAction, s
 
 // ClaimPatchAction opens a patch job in the given status unless the
 // endpoint already has one open, in which case it returns that job and
-// writes nothing. The check and the insert are one step under a lock per
+// leaves a queued one (QueueAgentActions) as it is. The check and the insert are one step under a lock per
 // endpoint: two people applying to the same endpoint at once both read "no
 // open job", and only one of them may send the updates.
 func (s *Store) ClaimPatchAction(ctx context.Context, a AgentAction, status, detail string) (busy *OpenPatchJob, err error) {
@@ -185,7 +185,9 @@ func (s *Store) ClaimPatchAction(ctx context.Context, a AgentAction, status, det
 		return busy, nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO agent_actions (id, agent_id, kind, summary, status, detail, requested_by, run_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, a.ID, a.AgentID, a.Kind, a.Summary, status, detail, a.RequestedBy, a.RunID); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (id) DO UPDATE SET summary = EXCLUDED.summary, status = EXCLUDED.status, detail = EXCLUDED.detail, started_at = now(), finished_at = NULL`,
+		a.ID, a.AgentID, a.Kind, a.Summary, status, detail, a.RequestedBy, a.RunID); err != nil {
 		return nil, fmt.Errorf("claim patch action: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -284,7 +286,9 @@ type OpenPatchJob struct {
 // What counts as an open patch job, and the status it reads as; shared so
 // the claim and the list cannot disagree.
 const (
-	openPatchJobFilter = `kind IN ('patch_apply', 'macos_mdm_update') AND finished_at IS NULL`
+	// One that only waits for its turn in a run is not open yet: two runs
+	// over the same endpoints would each refuse it for the other's sake.
+	openPatchJobFilter = `kind IN ('patch_apply', 'macos_mdm_update') AND finished_at IS NULL AND status <> 'pending'`
 	openPatchJobStatus = `CASE WHEN kind = 'macos_mdm_update' THEN 'installing macOS' ELSE status END`
 )
 

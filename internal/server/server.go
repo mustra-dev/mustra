@@ -629,6 +629,12 @@ func Run(ctx context.Context, cfg Config) error {
 		s.logger.Info("closed the commands queued before the restart", "count", n)
 	}
 
+	if n, err := s.store.CloseLostPatchQueue(ctx, "The server restarted before this endpoint's turn came, so nothing was sent. Patch it again."); err != nil {
+		s.logger.Warn("closing the patch jobs queued before the restart failed", "error", err)
+	} else if n > 0 {
+		s.logger.Warn("patch jobs queued before the restart were not sent", "count", n)
+	}
+
 	// Before an approval can come in, or it would be taken for one of them.
 	s.closeInterruptedApprovals(ctx)
 
