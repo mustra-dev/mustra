@@ -102,10 +102,15 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 	if pkg.Kind == store.KindAction && pkg.DeployRevision != "" {
 		body.Operation = "run"
 	}
+	// Only what is left out has a default: a mistyped one would do something
+	// else than was asked, every night.
 	switch body.Operation {
+	case "":
+		body.Operation = "install"
 	case "install", "update", "remove", "run":
 	default:
-		body.Operation = "install"
+		http.Error(w, fmt.Sprintf(`unknown operation %q: use "install", "update", "remove" or "run"`, body.Operation), http.StatusBadRequest)
+		return
 	}
 	if pkg.DeployRevision != "" {
 		revisionID := body.RevisionID
@@ -128,9 +133,12 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 
 	}
 	switch body.Kind {
+	case "":
+		body.Kind = "daily"
 	case "once", "daily", "weekly":
 	default:
-		body.Kind = "daily"
+		http.Error(w, fmt.Sprintf(`unknown kind %q: use "once", "daily" or "weekly"`, body.Kind), http.StatusBadRequest)
+		return
 	}
 	if body.TimeOfDay == "" {
 		body.TimeOfDay = "03:00"
