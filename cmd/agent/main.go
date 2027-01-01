@@ -100,6 +100,8 @@ func main() {
 	}
 
 	if *releaseQuar != "" {
+		agent.UnregisterBrowserHost()
+		removeOldLog()
 		released, warning, err := agent.ReleaseQuarantineForUninstall(*releaseQuar)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -139,7 +141,7 @@ func main() {
 	// A Windows service has no console, so stdout is discarded. Keep the
 	// log beside the identity database instead — without it, a service
 	// that fails to start leaves nothing at all to diagnose.
-	logOut := io.Writer(os.Stdout)
+	logOut := standardOutput()
 	if isService() {
 		if f, err := openServiceLog(filepath.Join(*dataDir, "agent.log"), maxServiceLog); err == nil {
 			logOut = f

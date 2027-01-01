@@ -182,14 +182,20 @@ func installCommands(base, token, site string, noRemoteCode bool, shSum, ps1Sum 
 	// curl -f keeps the server's own explanation to itself and prints only
 	// "error: 401", which is what running a single-use command twice gives.
 	const refused = "mustra: the server did not hand out the installer. Error 401 means the enrollment token has expired, was revoked or is used up: create a new one. Nothing was changed."
+	const noCurl = "mustra: curl is not installed here. Install it and run this again. Nothing was changed."
 	shPinned := func(run string) string {
-		return `f=$(mktemp) && { curl -fsSL -H ` + shQuote(auth) + ` ` + shQuote(base+"/install.sh"+q) + ` -o "$f" || { echo ` + shQuote(refused) + ` >&2; false; }; } && ` +
+		return `f=$(mktemp) && { curl -fsSL -H ` + shQuote(auth) + ` ` + shQuote(base+"/install.sh"+q) + ` -o "$f" || { if [ $? = 127 ]; then echo ` + shQuote(noCurl) + `; else echo ` + shQuote(refused) + `; fi >&2; false; }; } && ` +
 			`{ [ "$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null || sha256 -r "$f") | cut -d ' ' -f1)" = ` + shQuote(shSum) + ` ] || { echo ` + shQuote(stale) + ` >&2; false; }; } && ` +
 			run + ` "$f"; s=$?; rm -f "$f"; (exit $s)`
 	}
 	irm := "irm -UseBasicParsing -Headers @{Authorization=" + psQuoteString("Bearer "+token) + "} " + psQuoteString(base+"/install.ps1"+q)
+	// Root on a Debian or Proxmox VE host often has no sudo, and needs none. And
+	// sudo drops the proxy this shell just downloaded through, which the
+	// installer's own downloads need as well.
+	const sudo = `$(command -v sudo)`
+	const asRoot = sudo + ` env ${https_proxy:+https_proxy="$https_proxy"} ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} ${no_proxy:+no_proxy="$no_proxy"} ${NO_PROXY:+NO_PROXY="$NO_PROXY"} bash`
 	return map[string]string{
-		"unix": shPinned("sudo bash"),
+		"unix": shPinned(asRoot),
 		// Alpine has neither bash, curl nor sudo out of the box, and is
 		// usually administered as root.
 		"alpine": "apk add --no-cache bash curl && " + shPinned("bash"),
@@ -200,7 +206,7 @@ func installCommands(base, token, site string, noRemoteCode bool, shSum, ps1Sum 
 		"windows": `$f=Join-Path $env:TEMP ('mustra-'+[guid]::NewGuid()+'.ps1'); ` + irm + ` -OutFile $f; ` +
 			`if((Get-FileHash $f -Algorithm SHA256).Hash -ne ` + psQuoteString(ps1Sum) + `){Remove-Item $f; throw ` + psQuoteString(stale) + `}; ` +
 			`$s=[IO.File]::ReadAllText($f); Remove-Item $f; iex $s`,
-		"unix_plain":    "curl -fsSL -H " + shQuote(auth) + " " + shQuote(base+"/install.sh"+q) + " | sudo bash",
+		"unix_plain":    "curl -fsSL -H " + shQuote(auth) + " " + shQuote(base+"/install.sh"+q) + " | " + asRoot,
 		"alpine_plain":  "apk add --no-cache bash curl && curl -fsSL -H " + shQuote(auth) + " " + shQuote(base+"/install.sh"+q) + " | bash",
 		"freebsd_plain": "{ command -v curl >/dev/null || pkg install -y curl; } && curl -fsSL -H " + shQuote(auth) + " " + shQuote(base+"/install.sh"+q) + " | sh",
 		"windows_plain": irm + " | iex",
