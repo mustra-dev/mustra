@@ -295,7 +295,7 @@ func listSoftwareUpdates(ctx context.Context) ([]macUpdate, error) {
 		if strings.Contains(string(out), "No new software available") {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("softwareupdate -l: %w", err)
+		return nil, fmt.Errorf("softwareupdate -l: %w: %s", err, lastLine(string(out), err))
 	}
 	return parseSoftwareUpdateList(string(out)), nil
 }
@@ -419,6 +419,13 @@ type patchApplyResult struct {
 	// does not install the newer one, and does not count the older one as
 	// installed either.
 	Superseded map[string]string
+}
+
+// leftOut records the selected updates that are not offered any more: removed
+// or updated by somebody since they were listed.
+func (r *patchApplyResult) leftOut(gone []string) {
+	r.Skipped = append(r.Skipped, gone...)
+	r.Notes = append(r.Notes, "Left out, no update is offered here any more: "+strings.Join(gone, ", "))
 }
 
 // applyPatches installs pending OS updates: every one when names is
@@ -784,25 +791,37 @@ func applyPatchesDarwin(ctx context.Context, names []string, viaMDM bool, report
 	// The console selects by what it shows: the title since 0.57.8, the
 	// label (with its "Label:" prefix) before. Both are mapped back to the
 	// label softwareupdate installs by.
-	var labels []string
-	var listed []macUpdate
-	if len(names) > 0 {
-		listed, _ = listSoftwareUpdates(ctx)
+	// The list has to be read for that: softwareupdate calls it a success to
+	// be asked for something it does not know, and the job would too.
+	var labels, gone []string
+	listed, err := listSoftwareUpdates(ctx)
+	if err != nil {
+		return res, err
 	}
 	for _, n := range names {
 		n = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(n), "Label:"))
 		if n == "" {
 			continue
 		}
-		label := n
+		offered := false
+		// Apple offers several versions of one thing under the same title.
 		for _, u := range listed {
-			if u.Label == n || u.Name == n {
-				label = u.Label
-				break
+			if u.Label != n && u.Name != n {
+				continue
+			}
+			offered = true
+			if !slices.Contains(labels, u.Label) {
+				labels = append(labels, u.Label)
 			}
 		}
-		if !slices.Contains(labels, label) {
-			labels = append(labels, label)
+		if !offered {
+			gone = append(gone, n)
+		}
+	}
+	if len(gone) > 0 {
+		res.leftOut(gone)
+		if len(labels) == 0 {
+			return res, nil // not "everything"
 		}
 	}
 	titles := map[string]string{}
@@ -811,18 +830,11 @@ func applyPatchesDarwin(ctx context.Context, names []string, viaMDM bool, report
 		titles[u.Label] = u.Name
 		osUpdate[u.Label] = u.RestartRequired && strings.HasPrefix(u.Name, "macOS")
 	}
-	if len(labels) == 0 {
-		all, err := listSoftwareUpdates(ctx)
-		if err != nil {
-			return res, err
-		}
-		for _, u := range all {
+	all := len(labels) == 0
+	for _, u := range listed {
+		note(u)
+		if all {
 			labels = append(labels, u.Label)
-			note(u)
-		}
-	} else {
-		for _, u := range listed {
-			note(u)
 		}
 	}
 	// On Apple Silicon softwareupdate installs macOS itself only with the
