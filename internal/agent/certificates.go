@@ -36,8 +36,8 @@ const (
 	maxCertBytes = 1 << 20 // a 1 MB "certificate" is not a certificate
 )
 
-func certSearchPaths() []string {
-	switch runtime.GOOS {
+func certSearchPaths(goos string) []string {
+	switch goos {
 	case "windows":
 		return []string{
 			`C:\ProgramData\certs`,
@@ -48,6 +48,15 @@ func certSearchPaths() []string {
 		return []string{
 			"/etc/ssl/certs", "/usr/local/etc/ssl", "/opt/homebrew/etc",
 			"/Library/Application Support",
+		}
+	case "freebsd":
+		return []string{
+			// Packages keep their configuration under /usr/local/etc.
+			"/etc/ssl", "/usr/local/etc",
+			// Where OPNsense and pfSense write the certificates their
+			// services use, where the acme.sh package keeps its own, and
+			// TrueNAS CORE's.
+			"/var/etc", "/var/db/acme", "/etc/certificates",
 		}
 	default:
 		return []string{
@@ -72,7 +81,7 @@ func collectCertificates(ctx context.Context) ([]proto.CertificateInfo, error) {
 	seen := map[string]bool{} // fingerprint+path, so a symlink farm reports once
 	files := 0
 
-	for _, root := range certSearchPaths() {
+	for _, root := range certSearchPaths(runtime.GOOS) {
 		if ctx.Err() != nil {
 			break
 		}
@@ -91,6 +100,11 @@ func collectCertificates(ctx context.Context) ([]proto.CertificateInfo, error) {
 				return filepath.SkipAll
 			}
 			if d.IsDir() {
+				// Every certificate certbot ever replaced; the current ones
+				// are beside it, in live.
+				if d.Name() == "archive" && filepath.Base(filepath.Dir(path)) == "letsencrypt" {
+					return filepath.SkipDir
+				}
 				if strings.Count(filepath.Clean(path), string(os.PathSeparator))-rootDepth > maxCertDepth {
 					return filepath.SkipDir
 				}
@@ -118,7 +132,7 @@ func collectCertificates(ctx context.Context) ([]proto.CertificateInfo, error) {
 				}
 				seen[key] = true
 				info := describeCertificate(cert, fingerprint, path)
-				info.TrustStore = isTrustStorePath(path)
+				info.TrustStore = isTrustStorePath(path) || cert.IsCA && isTrustBundle(path)
 				out = append(out, info)
 			}
 			return nil
@@ -215,6 +229,17 @@ func isTrustStorePath(path string) bool {
 	}
 	return strings.Contains(filepath.Base(clean), "ca-certificates.crt") ||
 		strings.Contains(filepath.Base(clean), "ca-bundle.crt")
+}
+
+// isTrustBundle names the single files BSD and Alpine keep the public roots
+// in. An administrator may put a server's certificate there as well, so only
+// the authorities in them belong to the trust store.
+func isTrustBundle(path string) bool {
+	switch filepath.ToSlash(path) {
+	case "/etc/ssl/cert.pem", "/usr/local/etc/ssl/cert.pem":
+		return true
+	}
+	return false
 }
 
 func contains(list []string, v string) bool {

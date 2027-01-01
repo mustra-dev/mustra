@@ -389,6 +389,7 @@ func sensorCatalog() []sensorDoc {
 				{OS: "all", How: "walks only the paths that conventionally hold certificates (including Proxmox's /etc/pve and /etc/proxmox-backup), with depth and count bounds — 'search the filesystem for certificates' on a fileserver is a good way to turn a sensor into an outage. Parses the certificates, which are public by definition; private keys are never read. Then connects to local listening ports that conventionally serve TLS (443, 8443, 8006, 8007, 636, 5986 and a few more), at most 20, and records the certificate each presents as tls://address:port."},
 				{OS: "windows", How: "also reads the LocalMachine Personal, Web Hosting and Remote Desktop certificate stores with CertOpenStore/CertEnumCertificatesInStore in the agent's own process, read-only (paths shown as Cert:\\LocalMachine\\…); the Root and intermediate stores are trust stores and are skipped."},
 				{OS: "darwin", How: "also reads the System keychain with `security find-certificate`; the bundled system roots are not read."},
+				{OS: "freebsd", How: "walks /etc/ssl, /usr/local/etc, /var/etc (OPNsense and pfSense), /var/db/acme and /etc/certificates (TrueNAS CORE). Agents before 1.45.0 looked only in Linux's folders."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "3 minutes; a check that needs longer sends nothing, rather than a list with certificates missing",
