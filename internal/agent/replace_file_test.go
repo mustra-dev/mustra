@@ -183,3 +183,76 @@ func TestBackupIsNotWrittenThroughALink(t *testing.T) {
 		t.Errorf("backup %s holds %q", f.backup, got)
 	}
 }
+
+// Every renewal left another copy of the old private key beside the file, and
+// nothing ever removed one.
+func TestOnlyTheNewestBackupStays(t *testing.T) {
+	dir := t.TempDir()
+	cert := filepath.Join(dir, "site.pem")
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := []string{"site.pem.mustra-bak-20260101T000000Z", "site.pem.mustra-bak-20260401T000000Z-2"}
+	notOurs := []string{"site.pem.mustra-bak-20260101", "site.pem.mustra-bak-20260101T000000Z.orig", "site.pem.bak",
+		"other.pem.mustra-bak-20260101T000000Z", "site.pem.mustra-bak-29990101T000000Z"}
+	for _, name := range append(append([]string{"site.pem"}, old...), notOurs...) {
+		write(name)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "site.pem.mustra-bak-20260102T000000Z"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	names := func() string {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		for _, e := range entries {
+			b.WriteString(e.Name() + "\n")
+		}
+		return b.String()
+	}
+
+	// One that fails is undone with its own backup, and removes nothing.
+	before := names()
+	if _, err := installForTest(t, "b1", proto.CertJob{CertPath: cert, ReloadCmd: "exit 3"}); err == nil {
+		t.Fatal("a failed reload must fail the install")
+	}
+	if names() != before {
+		t.Errorf("a failed install left:\n%s", names())
+	}
+	out, err := installForTest(t, "b2", proto.CertJob{CertPath: cert})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stamp, _ := strings.Cut(out, "*.mustra-bak-")
+	stamp, _, _ = strings.Cut(stamp, ")")
+	after := names()
+	if !strings.Contains(after, "site.pem.mustra-bak-"+stamp+"\n") {
+		t.Errorf("the backup of this install is gone:\n%s", after)
+	}
+	for _, name := range old {
+		if strings.Contains(after, name+"\n") {
+			t.Errorf("%s is still there", name)
+		}
+	}
+	for _, name := range append(notOurs, "site.pem.mustra-bak-20260102T000000Z") {
+		if !strings.Contains(after, name+"\n") {
+			t.Errorf("%s was removed", name)
+		}
+	}
+
+	env := filepath.Join(dir, "app.env")
+	write("app.env")
+	write("app.env.mustra-bak-20260101T000000Z")
+	if _, err := secretWrite(context.Background(), proto.SecretWriteJob{Path: env, Content: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(env + ".mustra-bak-*"); len(left) != 1 || strings.Contains(left[0], "20260101") {
+		t.Errorf("credential backups: %v", left)
+	}
+}
