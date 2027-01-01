@@ -44,7 +44,7 @@ type deployRequest struct {
 	// hand-picked endpoint.
 	GroupIDs []string `json:"group_ids,omitempty"`
 	// NotifyMessageID is an end-user notification (eun) shown on each
-	// online target as the run starts.
+	// online target as the run starts, or as its ring of the plan does.
 	NotifyMessageID string `json:"notify_message_id,omitempty"`
 	// NotifyOnFinish raises one console notification when the run's last
 	// job reaches a final state.
@@ -633,7 +633,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx := context.WithoutCancel(r.Context())
 		ro, e := s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
-			Operation: req.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: req.OverrideWindows},
+			Operation: req.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: req.OverrideWindows, NotifyMessageID: req.NotifyMessageID},
 			*plan, store.RingRollout{SourceName: deploymentLabel(*pkg, req.Operation), CreatedBy: who}, ids, nil, nil)
 		if e != nil {
 			if ce := s.store.CancelHeldDeployJobs(ctx, runID, "The rollout could not be started"); ce != nil {
@@ -644,7 +644,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		}
 		rolloutID = ro.ID
 	}
-	if req.NotifyMessageID != "" {
+	if req.NotifyMessageID != "" && plan == nil {
 		ids := make([]string, 0, len(jobs))
 		for _, j := range jobs {
 			ids = append(ids, j.AgentID)
