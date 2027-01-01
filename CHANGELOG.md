@@ -4,6 +4,38 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.56.0 — 2027-01-01
+
+Server 1.56.0 and agents 1.46.0. Update the server first; older agents keep working. One column is added to an existing
+table at the first start; no manual step.
+
+What behaves differently afterwards:
+- **Linux: the firewall in use is reported,** not the first one installed. A ufw or firewalld that is switched off hid the
+  nftables or iptables rules beside it. Compliance results and groups that ask about the firewall can change. Needs agent
+  1.46.0.
+- **openSUSE and SLES: sudo's default rule no longer makes everybody an administrator.** It asks for the password of root.
+  The list of local administrators gets shorter, and groups and compliance results that use it can change. Needs agent
+  1.46.0.
+- **Alpine: the agent refreshes the package index every four hours,** so updates are found without somebody running
+  `apk update`. If that fails and nothing is found, the reason is shown. Needs agent 1.46.0.
+
+### Fixed
+- **Questions with several conditions on one software component find their matches again.**
+- **An endpoint with a slow clock is no longer shown as offline.**
+- **The restart check after patching no longer misjudges an endpoint whose clock is wrong.**
+- **Discover keeps the names of devices when the DNS server fails,** and asks again an hour later.
+- A custom sensor that stopped is no longer shown as current for hours because the endpoint's clock was ahead.
+
+These need agent 1.46.0:
+- **Windows: the tray, Self Service and steps that run as the signed-in user work over Remote Desktop,** when nobody is at
+  the console and one person is connected.
+- **Temporary administrator accounts work on an endpoint whose clock is wrong,** and end when they should.
+- **Messages and surveys keep their deadline there too.**
+- **An update lock dated in the future no longer blocks agent updates.**
+- openSUSE and SLES: the system's public root certificates count as the trust store.
+- macOS: Setup Assistant's own account is no longer listed as a signed-in user.
+- Windows: errors of the security posture check show accented and non-Latin letters.
+
 ## 1.55.0 — 2027-01-01
 
 Server 1.55.0 and agents 1.45.0. Update the server first; older agents keep working. Three columns are added to existing
