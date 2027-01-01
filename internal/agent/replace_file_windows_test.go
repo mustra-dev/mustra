@@ -66,8 +66,18 @@ func TestANewKeyIsClosedToOthers(t *testing.T) {
 		closed bool
 	}{"new.key": {0o600, true}, "new.crt": {0o644, false}} {
 		path := filepath.Join(dir, name)
-		if _, err := replaceFile(path, func([]byte) ([]byte, error) { return []byte("new"), nil }, c.mode, backupStamp()); err != nil {
-			t.Fatal(err)
+		if windows.GetCurrentProcessToken().IsElevated() {
+			if _, err := replaceFile(path, func([]byte) ([]byte, error) { return []byte("new"), nil }, c.mode, backupStamp()); err != nil {
+				t.Fatal(err)
+			}
+		} else { // who is no administrator cannot rename a file closed to them
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := fillFile(f, []byte("new"), c.mode, nil); err != nil {
+				t.Fatal(err)
+			}
 		}
 		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 		if err != nil {

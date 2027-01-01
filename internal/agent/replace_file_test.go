@@ -256,3 +256,20 @@ func TestOnlyTheNewestBackupStays(t *testing.T) {
 		t.Errorf("credential backups: %v", left)
 	}
 }
+
+// The new file can hold a private key: it does not stay when it cannot take
+// its place.
+func TestAFileThatCannotBePutInPlaceIsRemoved(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.key")
+	if err := os.MkdirAll(filepath.Join(path, "in the way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLike(path, []byte("key"), 0o600, nil); err == nil {
+		t.Fatal("replaced a folder")
+	}
+	left, err := filepath.Glob(filepath.Join(dir, ".mustra-cert-*"))
+	if err != nil || len(left) > 0 {
+		t.Errorf("left behind: %v %v", left, err)
+	}
+}
