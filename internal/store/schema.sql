@@ -967,9 +967,12 @@ CREATE TABLE IF NOT EXISTS deployment_plans (
 -- filled in afterwards, so a command that hangs or kills the agent still
 -- leaves a record of having been issued — which is exactly the one anybody
 -- investigating would want to find.
+--
+-- No foreign key to agents: removing an endpoint must not remove the record of
+-- what was done on it.
 CREATE TABLE IF NOT EXISTS shell_sessions (
     id          TEXT PRIMARY KEY,
-    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    agent_id    TEXT NOT NULL,
     opened_by   TEXT NOT NULL DEFAULT '',
     opened_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at   TIMESTAMPTZ,
@@ -2239,6 +2242,13 @@ CREATE INDEX IF NOT EXISTS idx_jump_grants_who ON jump_grants (requested_by, age
 ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS grant_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+-- What the endpoint was called and who approved the access, as they were when
+-- the session was opened: the endpoint and its grants may be removed since.
+ALTER TABLE shell_sessions DROP CONSTRAINT IF EXISTS shell_sessions_agent_id_fkey;
+ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS hostname TEXT NOT NULL DEFAULT '';
+ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS approved_by TEXT NOT NULL DEFAULT '';
+UPDATE shell_sessions s SET hostname = a.hostname FROM agents a WHERE s.hostname = '' AND a.hostname <> '' AND a.agent_id = s.agent_id;
+UPDATE shell_sessions s SET approved_by = g.decided_by FROM jump_grants g WHERE s.approved_by = '' AND s.grant_id <> '' AND g.decided_by <> '' AND g.id = s.grant_id;
 
 -- Asset retention and attributes (0.62.0).
 --
@@ -2779,9 +2789,10 @@ CREATE TABLE IF NOT EXISTS integrations (
 -- Remote desktop sessions that must end on time (0.85.0). Only sessions a
 -- Jump Gate window or grant bounds are recorded: the server logs the
 -- Guacamole session out when the window ends or the grant is revoked.
+-- No foreign key to agents: the row is what leads to the recording.
 CREATE TABLE IF NOT EXISTS remote_sessions (
     id          TEXT PRIMARY KEY,
-    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    agent_id    TEXT NOT NULL,
     hostname    TEXT NOT NULL DEFAULT '',
     username    TEXT NOT NULL DEFAULT '',
     protocol    TEXT NOT NULL DEFAULT '',
@@ -2794,6 +2805,7 @@ CREATE TABLE IF NOT EXISTS remote_sessions (
     end_reason  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_remote_sessions_open ON remote_sessions (expires_at) WHERE ended_at IS NULL;
+ALTER TABLE remote_sessions DROP CONSTRAINT IF EXISTS remote_sessions_agent_id_fkey;
 
 -- Trusted roots pushed to endpoints' trust stores (0.86.0): one row per
 -- endpoint and root certificate (SHA-256 fingerprint).

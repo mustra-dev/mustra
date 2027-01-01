@@ -37,14 +37,19 @@ type ShellSession struct {
 }
 
 // CreateShellSession writes the session together with why it exists, what
-// allowed it and when it ends, so there is never one without its deadline.
+// allowed it and when it ends, so there is never one without its deadline. The
+// endpoint's row is locked, so that one being removed gets no new session.
 func (s *Store) CreateShellSession(ctx context.Context, sess ShellSession) error {
-	_, err := s.pool.Exec(ctx, `
-INSERT INTO shell_sessions (id, agent_id, opened_by, working_dir, opened_by_id, reason, grant_id, expires_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+	tag, err := s.pool.Exec(ctx, `
+INSERT INTO shell_sessions (id, agent_id, hostname, opened_by, working_dir, opened_by_id, reason, grant_id, expires_at, approved_by)
+SELECT $1, a.agent_id, a.hostname, $3, $4, $5, $6, $7, $8::timestamptz, coalesce((SELECT decided_by FROM jump_grants WHERE id = $7), '')
+FROM agents a WHERE a.agent_id = $2 FOR KEY SHARE`,
 		sess.ID, sess.AgentID, sess.OpenedBy, sess.WorkingDir, sess.OpenedByID, storableText(sess.Reason), sess.GrantID, sess.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("create shell session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("create shell session on %q: %w", sess.AgentID, ErrUnknownAgent)
 	}
 	return nil
 }
@@ -53,10 +58,10 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 // select, so the list cannot leave out what the read carries (the Jump
 // Gate fields, which the console needs to hide an expired session).
 const shellSessionSelect = `
-SELECT s.id, s.agent_id, coalesce(a.hostname,''), s.opened_by, s.opened_at, s.closed_at,
+SELECT s.id, s.agent_id, s.hostname, s.opened_by, s.opened_at, s.closed_at,
        s.working_dir, (SELECT count(*) FROM shell_commands c WHERE c.session_id = s.id),
        s.reason, s.grant_id, s.expires_at, s.opened_by_id
-FROM shell_sessions s LEFT JOIN agents a ON a.agent_id = s.agent_id`
+FROM shell_sessions s`
 
 func scanShellSession(row interface{ Scan(...any) error }) (ShellSession, error) {
 	var sess ShellSession
@@ -86,6 +91,16 @@ func (s *Store) SetShellWorkingDir(ctx context.Context, id, dir string) error {
 func (s *Store) CloseShellSession(ctx context.Context, id string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE shell_sessions SET closed_at = now() WHERE id = $1 AND closed_at IS NULL`, id)
 	return err
+}
+
+// closeSessionsOfRemovedAgents ends what is still open on endpoints that no
+// longer exist. The sessions themselves stay, as the record of what was done.
+func (s *Store) closeSessionsOfRemovedAgents(ctx context.Context) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE shell_sessions s SET closed_at = now()
+WHERE closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.agent_id = s.agent_id)`); err != nil {
+		return fmt.Errorf("close the sessions of removed endpoints: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) ListShellSessions(ctx context.Context, limit int) ([]ShellSession, error) {
@@ -143,9 +158,9 @@ func (s *Store) FinishShellCommand(ctx context.Context, id int64, output string,
 
 func (s *Store) ListShellCommands(ctx context.Context, sessionID string, limit int) ([]ShellCommand, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT c.id, c.session_id, c.agent_id, coalesce(a.hostname,''), c.ran_by, c.command,
+SELECT c.id, c.session_id, c.agent_id, s.hostname, c.ran_by, c.command,
        c.output, c.exit_code, c.ran_at
-FROM shell_commands c LEFT JOIN agents a ON a.agent_id = c.agent_id
+FROM shell_commands c JOIN shell_sessions s ON s.id = c.session_id
 WHERE ($1 = '' OR c.session_id = $1)
 ORDER BY c.ran_at DESC, c.id DESC LIMIT $2`, sessionID, limit)
 	if err != nil {
