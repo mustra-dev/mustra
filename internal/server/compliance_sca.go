@@ -68,6 +68,9 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 		// would only inflate the count with entries that always answer
 		// "unknown".
 		if cur != nil && len(cur.Rules) > 0 {
+			for i, rule := range cur.Rules {
+				cur.Rules[i] = unquote(rule)
+			}
 			if cur.ID == "" {
 				cur.ID = slugify(cur.Title)
 			}
@@ -98,14 +101,14 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 		trimmed := strings.TrimSpace(line)
 
 		if !inChecks {
-			if trimmed == "checks:" {
+			if uncomment(trimmed) == "checks:" {
 				inChecks = true
 			}
 			continue
 		}
 
 		if inCompliance {
-			if indent > complianceIndent {
+			if indent > complianceIndent || indent == complianceIndent && strings.HasPrefix(trimmed, "- ") && indent > itemIndent {
 				item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
 				if k, v, ok := strings.Cut(item, ":"); ok && !strings.HasPrefix(item, "\"") {
 					lastFramework = normalizeFramework(k)
@@ -125,8 +128,14 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 		// drops back to the check's own fields. Checked before the
 		// new-check test, since a rule is also a list item.
 		if inRules {
+			last := len(cur.Rules) - 1
+			if indent > rulesIndent && last >= 0 && (!strings.HasPrefix(trimmed, "- ") || openQuote(cur.Rules[last])) {
+				cur.Rules[last] = foldLine(cur.Rules[last], trimmed)
+				continue
+			}
 			if strings.HasPrefix(trimmed, "- ") && indent >= rulesIndent {
-				cur.Rules = append(cur.Rules, unquote(strings.TrimPrefix(trimmed, "- ")))
+				// Unquoted once it is whole, in flush.
+				cur.Rules = append(cur.Rules, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
 				continue
 			}
 			inRules = false
@@ -166,7 +175,7 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 		}
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
-		if blockMark.MatchString(value) {
+		if value = uncomment(value); blockMark.MatchString(value) {
 			text = &blockText{keyIndent: keyIndent, folded: value[0] == '>', into: new(string)}
 			switch key {
 			case "name", "title":
@@ -205,9 +214,9 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 			cur.Condition = value
 		case "rules":
 			inRules = true
-			rulesIndent = indent + 1
+			rulesIndent = keyIndent // where YAML lets its items start
 		case "compliance":
-			inCompliance, complianceIndent, lastFramework = true, indent, ""
+			inCompliance, complianceIndent, lastFramework = true, keyIndent, ""
 			if cur.Controls == nil {
 				cur.Controls = map[string][]string{}
 			}
@@ -370,7 +379,7 @@ func (vars scaVars) fill(checks []proto.ComplianceCheck) error {
 // quotes or backslashes doubled; left as written, the endpoint would run a
 // different command or look for a different pattern.
 func unquote(s string) string {
-	s = strings.TrimSpace(s)
+	s = uncomment(s)
 	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
 		return strings.ReplaceAll(s[1:len(s)-1], "''", "'")
 	}
@@ -382,6 +391,58 @@ func unquote(s string) string {
 		return strconv.Itoa(n)
 	}
 	return s
+}
+
+// quoteEnd is where the quoted value s begins with ends, or -1 when s is not
+// quoted or the quote is still open.
+func quoteEnd(s string) int {
+	if s == "" || s[0] != '\'' && s[0] != '"' {
+		return -1
+	}
+	for i := 1; i < len(s); i++ {
+		switch {
+		case s[0] == '"' && s[i] == '\\':
+			i++
+		case s[i] != s[0]:
+		case s[0] == '\'' && i+1 < len(s) && s[i+1] == '\'':
+			i++
+		default:
+			return i
+		}
+	}
+	return -1
+}
+
+func openQuote(s string) bool {
+	return s != "" && (s[0] == '\'' || s[0] == '"') && quoteEnd(s) < 0
+}
+
+// uncomment drops the comment after a value: a # with a space before it that
+// is not inside quotes.
+func uncomment(s string) string {
+	s = strings.TrimSpace(s)
+	if s != "" && (s[0] == '\'' || s[0] == '"') {
+		if end := quoteEnd(s); end > 0 && strings.HasPrefix(strings.TrimSpace(s[end+1:]), "#") {
+			return s[:end+1]
+		}
+		return s
+	}
+	for i := range len(s) {
+		if s[i] == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return s
+}
+
+// foldLine joins the next line of a value that goes on there, as YAML does:
+// with a space, or with nothing where a double-quoted line ends in a
+// backslash, whose next line may begin with one to keep its spaces.
+func foldLine(value, next string) string {
+	if before, ok := strings.CutSuffix(value, `\`); ok && value[0] == '"' {
+		return before + strings.TrimPrefix(next, `\`)
+	}
+	return value + " " + next
 }
 
 // yamlEscapes covers the escapes SCA policies use. Any other backslash is
