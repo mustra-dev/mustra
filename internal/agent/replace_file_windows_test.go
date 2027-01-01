@@ -61,12 +61,21 @@ func TestANewKeyIsClosedToOthers(t *testing.T) {
 	if out, err := exec.Command("icacls", dir, "/grant", "*S-1-5-32-545:(OI)(CI)R").CombinedOutput(); err != nil {
 		t.Fatalf("icacls: %v %s", err, out)
 	}
+	// Not IsElevated: a service account such as CI's is, and has no such right.
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := windows.Token(0).IsMember(admins)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		mode   os.FileMode
 		closed bool
 	}{"new.key": {0o600, true}, "new.crt": {0o644, false}} {
 		path := filepath.Join(dir, name)
-		if windows.GetCurrentProcessToken().IsElevated() {
+		if admin {
 			if _, err := replaceFile(path, func([]byte) ([]byte, error) { return []byte("new"), nil }, c.mode, backupStamp()); err != nil {
 				t.Fatal(err)
 			}
