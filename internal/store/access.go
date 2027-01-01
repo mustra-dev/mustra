@@ -311,13 +311,32 @@ func (s *Store) ListApprovalRequests(ctx context.Context, state string, limit in
 	return out, rows.Err()
 }
 
-// CountPendingApprovals is how many requests wait for a decision.
-func (s *Store) CountPendingApprovals(ctx context.Context) (int, error) {
-	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM approval_requests WHERE state = 'pending'`).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count pending approvals: %w", err)
+// CountApprovalRequests is how many requests are in state (every one for ""),
+// and how many wait for a decision.
+func (s *Store) CountApprovalRequests(ctx context.Context, state string) (total, pending int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE $1 = '' OR state = $1), count(*) FILTER (WHERE state = 'pending')
+		FROM approval_requests`, state).Scan(&total, &pending)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count approval requests: %w", err)
 	}
-	return n, nil
+	return total, pending, nil
+}
+
+// FindPendingApproval is the newest request still waiting that asks for
+// exactly this: the same operation, for the same account or token. Nil when
+// there is none.
+func (s *Store) FindPendingApproval(ctx context.Context, requestedBy, tokenID, path string, body []byte) (*ApprovalRequest, error) {
+	a, err := scanApprovalRequest(s.pool.QueryRow(ctx, `SELECT `+approvalRequestColumns+` FROM approval_requests
+		WHERE state = 'pending' AND (expires_at IS NULL OR expires_at > now())
+		  AND requested_by = $1 AND token_id = $2 AND path = $3 AND body = $4
+		ORDER BY requested_at DESC LIMIT 1`, requestedBy, tokenID, path, body))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find pending approval: %w", err)
+	}
+	return &a, nil
 }
 
 func (s *Store) GetApprovalRequest(ctx context.Context, id string) (*ApprovalRequest, error) {

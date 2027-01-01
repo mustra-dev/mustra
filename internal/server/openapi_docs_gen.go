@@ -1922,6 +1922,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "listApprovalRequestsResponse is what GET /api/approvals answers.",
 		Fields: map[string]string{
 			"Pending": "Pending counts every request waiting, whatever state was asked for.",
+			"Total":   "Total counts the requests in the state asked for. requests holds the newest of them, at most 1000 waiting for a decision or 200 otherwise.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAssetAttributesResponse": {
@@ -2040,6 +2041,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Open":    "Pending counts the requests waiting, and Open the approved ones whose time has not run out, whatever state was asked for.",
 			"Pending": "Pending counts the requests waiting, and Open the approved ones whose time has not run out, whatever state was asked for.",
+			"Total":   "Total counts the grants in the state asked for. grants holds the newest of them, at most 1000 waiting for a decision or 200 otherwise.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listJumpPoliciesResponse": {

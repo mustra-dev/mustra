@@ -149,15 +149,15 @@ func (s *Store) ListJumpGrants(ctx context.Context, state string, limit int) ([]
 	return out, rows.Err()
 }
 
-// CountJumpGrants is how many grants wait for a decision, and how many
-// give access right now.
-func (s *Store) CountJumpGrants(ctx context.Context) (pending, open int, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state = 'pending'),
-		count(*) FILTER (WHERE state = 'approved' AND expires_at > now()) FROM jump_grants`).Scan(&pending, &open)
+// CountJumpGrants is how many grants are in state (every one for ""), how
+// many wait for a decision, and how many give access right now.
+func (s *Store) CountJumpGrants(ctx context.Context, state string) (total, pending, open int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE $1 = '' OR state = $1), count(*) FILTER (WHERE state = 'pending'),
+		count(*) FILTER (WHERE state = 'approved' AND expires_at > now()) FROM jump_grants`, state).Scan(&total, &pending, &open)
 	if err != nil {
-		return 0, 0, fmt.Errorf("count jump grants: %w", err)
+		return 0, 0, 0, fmt.Errorf("count jump grants: %w", err)
 	}
-	return pending, open, nil
+	return total, pending, open, nil
 }
 
 func (s *Store) GetJumpGrant(ctx context.Context, id string) (*JumpGrant, error) {
