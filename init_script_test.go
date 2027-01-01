@@ -146,6 +146,8 @@ case "$*" in
 esac
 exit 0
 `, 0o755)
+	// No port is in use, whatever runs on the machine the test is on.
+	write("bin/ss", "#!/bin/sh\nexit 0\n", 0o755)
 	cmd := exec.Command(bash, append([]string{filepath.Join(dir, "deploy/init.sh")}, r.args...)...)
 	cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + dir}
 	if r.version != "" {
