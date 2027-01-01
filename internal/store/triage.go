@@ -189,9 +189,7 @@ type TriageFilter struct {
 // items come first, so that resolved ones, which only ever add up, never
 // push one out of the list; then the most recently changed.
 func (s *Store) ListTriageItems(ctx context.Context, f TriageFilter) ([]TriageItem, int, error) {
-	if f.Limit <= 0 || f.Limit > 1000 {
-		f.Limit = 500
-	}
+	f.Limit = ListLimit(f.Limit, 500, 1000)
 	const where = `
 WHERE ($1 = '' OR t.status = $1) AND ($2 = '' OR t.source = $2) AND ($3 = '' OR t.assignee = $3)
   AND ($4 = '' OR t.agent_id = $4) AND (NOT $5 OR t.status <> 'resolved')`

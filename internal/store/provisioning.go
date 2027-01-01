@@ -430,9 +430,7 @@ func scanProvisioningInstall(row pgx.Row) (*ProvisioningInstall, error) {
 
 // ListProvisioningInstalls returns the newest installs first.
 func (s *Store) ListProvisioningInstalls(ctx context.Context, limit int) ([]ProvisioningInstall, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 200
-	}
+	limit = ListLimit(limit, 200, 1000)
 	rows, err := s.pool.Query(ctx, `SELECT `+provisioningInstallColumns+provisioningInstallFrom+` ORDER BY i.created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list provisioning installs: %w", err)

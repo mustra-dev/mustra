@@ -62,9 +62,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7)`, e.AgentID, e.Path, e.Op, e.At, count, e.MatchedI
 // ListFileEvents returns the most recent events, newest first, optionally
 // for one endpoint or only those that matched an indicator.
 func (s *Store) ListFileEvents(ctx context.Context, agentID string, matchedOnly bool, limit int) ([]FileEvent, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 200
-	}
+	limit = ListLimit(limit, 200, 1000)
 	rows, err := s.pool.Query(ctx, `
 SELECT e.id, e.agent_id, coalesce(a.hostname,''), e.path, e.op, e.at, e.count,
        e.matched_ioc, coalesce(i.name, sg.name, dr.name, ''), e.labels

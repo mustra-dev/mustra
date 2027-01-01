@@ -178,9 +178,7 @@ func (s *Store) GetEvidenceByAction(ctx context.Context, agentID, actionID strin
 // all. scope, unless nil, is the endpoints the reader may see: it is applied
 // before the limit, or other endpoints' items would use it up.
 func (s *Store) ListEvidence(ctx context.Context, agentID string, scope []string, limit int) ([]Evidence, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 500
-	}
+	limit = ListLimit(limit, 500, 1000)
 	rows, err := s.pool.Query(ctx, `SELECT `+evidenceColumns+` FROM evidence WHERE ($1 = '' OR agent_id = $1)
 		AND ($2::text[] IS NULL OR agent_id = ANY($2)) ORDER BY requested_at DESC LIMIT $3`, agentID, scope, limit)
 	if err != nil {

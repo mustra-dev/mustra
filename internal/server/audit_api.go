@@ -32,12 +32,8 @@ type auditEventsForwarding struct {
 }
 
 func (s *Server) handleAuditEvents(w http.ResponseWriter, r *http.Request) {
-	limit := 300
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 5000 {
-			limit = n
-		}
-	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	limit = store.ListLimit(limit, 300, 5000)
 	events, err := s.store.ListAuditEvents(r.Context(),
 		r.URL.Query().Get("action"), r.URL.Query().Get("actor"),
 		r.URL.Query().Get("since"), limit)
