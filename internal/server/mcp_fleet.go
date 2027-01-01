@@ -611,7 +611,19 @@ func (s *Server) mcpListEnforceDrift(ctx context.Context, raw json.RawMessage) (
 	}
 	q := url.Values{}
 	if args.Policy != "" {
-		q.Set("policy", args.Policy)
+		// No results for a policy that does not exist would read as no drift.
+		var policies listEnforcePoliciesResponse
+		if e := s.mcpGet(ctx, "/api/enforce/policies", nil, &policies); e != nil {
+			return s.mcpRouteFailure("list_enforce_drift", e)
+		}
+		p, several := mcpNamed(policies.Policies, args.Policy, func(p enforceOverview) (string, string) { return p.ID, p.Name })
+		if several != "" {
+			return mcpToolError("several Enforce policies are called " + several), nil
+		}
+		if p == nil {
+			return mcpToolError("no Enforce policy called " + args.Policy + "; leave policy out to see the results of all of them"), nil
+		}
+		q.Set("policy", p.ID)
 	}
 	var list listEnforceResultsResponse
 	if e := s.mcpGet(ctx, "/api/enforce/results", q, &list); e != nil {
@@ -1049,7 +1061,7 @@ var mcpFleetTools = []mcpTool{
 	mcpReadTool("list_enforce_drift", "Enforce drift",
 		"Settings Enforce holds in place that have drifted or are failing to remediate, per endpoint, with how many times in a row remediation failed. Compliant results are counted and left out unless include_compliant is set."+mcpDataNote,
 		withProps(mcpEndpointProps, map[string]any{
-			"policy":            map[string]any{"type": "string", "description": "only this Enforce policy, by ID"},
+			"policy":            map[string]any{"type": "string", "description": "only this Enforce policy, by ID or name"},
 			"include_compliant": map[string]any{"type": "boolean", "description": "list compliant results too"},
 			"limit":             mcpLimitProp("results"),
 		}), nil, (*Server).mcpListEnforceDrift),
