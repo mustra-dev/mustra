@@ -55,13 +55,20 @@ func collectPatchesZypper(ctx context.Context) ([]proto.PatchInfo, error) {
 		args = []string{"--non-interactive", "--xmlout", "dist-upgrade", "--dry-run"}
 	}
 	out, err := inEnglish(exec.CommandContext(ctx, "zypper", args...)).Output()
-	if _, err = zypperDone(err); err != nil {
+	code, err := zypperDone(err)
+	if err != nil {
 		if packageManagerBusy(string(out)) {
 			return nil, errors.New("zypper is busy with another operation")
 		}
 		return nil, fmt.Errorf("zypper: %w%s", err, zypperErrors(out))
 	}
-	return parseZypperUpdates(out)
+	patches, err := parseZypperUpdates(out)
+	// With repositories out of reach, what it found is still true; "nothing"
+	// is not.
+	if err == nil && len(patches) == 0 && code == zypperReposSkipped {
+		return nil, fmt.Errorf("zypper could not refresh its repositories%s", zypperErrors(out))
+	}
+	return patches, err
 }
 
 // parseZypperUpdates reads the XML of list-updates, whose updates are
