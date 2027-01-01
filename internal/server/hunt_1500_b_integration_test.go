@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"mime/multipart"
 	"net/http/httptest"
@@ -108,6 +109,10 @@ func TestScheduledSurveyWaitsForAnOfflineEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.DeleteUser(context.Background(), who.ID) })
+	s.auth = auth.New(ctx, st, nil, false, slog.Default())
+	if _, err := st.SetUserAdmin(ctx, who.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	offline := ids[0]
 	if err := st.DeleteAgent(ctx, offline); err != nil {
 		t.Fatal(err)
