@@ -719,7 +719,7 @@ func (s *Server) stepNotify(ctx context.Context, runID string, step playbookStep
 	}
 	n := eunToProto(*msg)
 	payload, err := json.Marshal(proto.AgentCommand{
-		Cmd: "notify_user", Notify: &n, RunID: runID, ActionID: actionID,
+		Cmd: "notify_user", Notify: &n, RunID: runID, ActionID: actionID, SentAt: time.Now().UTC(),
 	})
 	if err != nil {
 		return "failed", err.Error()
