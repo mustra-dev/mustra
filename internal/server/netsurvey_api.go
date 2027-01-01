@@ -890,7 +890,7 @@ func (s *Server) sendNetSurvey(ctx context.Context, a store.AgentRecord, n store
 	case strings.HasPrefix(res.Error, "unknown command"):
 		return "unsupported", "this endpoint's agent predates network surveys; update it"
 	default:
-		return "failed", safeTruncate(res.Error, 500)
+		return "failed", "the endpoint refused: " + safeTruncate(firstNonEmpty(res.Error, "it gave no reason"), 500)
 	}
 }
 
