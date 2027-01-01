@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -331,6 +332,43 @@ func recountedPanels(old, now []dashboardPanel) []string {
 		}
 	}
 	return out
+}
+
+// asksSomethingElse reports whether a saved question was changed in more than
+// its name and description.
+func asksSomethingElse(old, now store.SavedQuestion) bool {
+	rules := func(q store.SavedQuestion) (out []groups.Rule) {
+		_ = json.Unmarshal(q.Where, &out)
+		return out
+	}
+	return old.MatchAll != now.MatchAll || old.RecordSensor != now.RecordSensor ||
+		!slices.Equal(old.Get, now.Get) || !slices.Equal(rules(old), rules(now))
+}
+
+// forgetQuestionSamples drops the history of every panel that shows a saved
+// question, whoever's dashboard it is on: what was sampled answers the
+// question as it was (see recountedPanels).
+func (s *Server) forgetQuestionSamples(ctx context.Context, questionID string) {
+	all, err := s.store.ListDashboards(ctx)
+	if err != nil {
+		s.logger.Warn("dashboard: the history of an edited query's panels stays", "question", questionID, "error", err)
+		return
+	}
+	for _, d := range all {
+		panels, _ := decodePanels(d.Panels)
+		var ids []string
+		for _, p := range panels {
+			if p.SavedQuestionID == questionID {
+				ids = append(ids, p.ID)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		if err := s.store.DeletePanelSamples(ctx, d.ID, ids); err != nil {
+			s.logger.Warn("dashboard: the history of an edited query's panels stays", "dashboard", d.Name, "error", err)
+		}
+	}
 }
 
 // foldSeries keeps the first max-1 slices and folds the rest into
