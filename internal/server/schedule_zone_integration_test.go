@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The three kinds of schedule take a time zone the same way: kept, used for
+// Every kind of schedule takes a time zone the same way: kept, used for
 // the next run, UTC when a time of day comes without one, and refused when
 // nobody knows it.
 func TestSchedulesHaveATimeZone(t *testing.T) {
@@ -25,6 +25,8 @@ func TestSchedulesHaveATimeZone(t *testing.T) {
 		"/api/schedules":         {`"package_id":"` + pkg + `","operation":"install","agent_ids":["` + f.agent + `"]`, `"kind":"daily"`},
 		"/api/playbooks": {`"group_id":"` + f.group + `","steps":[{"name":"one","kind":"package","package_id":"` + pkg + `","operation":"install"}]`,
 			`"schedule_kind":"daily"`},
+		"/api/reports":             {`"sections":[{"title":"one","source":"endpoints"}]`, `"schedule_kind":"daily"`},
+		"/api/hunt/rule-schedules": {`"paths":["/tmp"],"agent_ids":["` + f.agent + `"]`, `"kind":"daily"`},
 	} {
 		t.Run(strings.TrimPrefix(path, "/api/"), func(t *testing.T) {
 			f := *f
@@ -34,12 +36,15 @@ func TestSchedulesHaveATimeZone(t *testing.T) {
 				var out saved
 				var wrapped struct {
 					Playbook *saved `json:"playbook"`
+					Report   *saved `json:"report"`
 				}
 				if err := json.Unmarshal(raw, &out); err != nil {
 					t.Fatal(err)
 				}
 				if _ = json.Unmarshal(raw, &wrapped); wrapped.Playbook != nil {
 					out = *wrapped.Playbook
+				} else if wrapped.Report != nil {
+					out = *wrapped.Report
 				}
 				return out
 			}
@@ -65,6 +70,9 @@ func TestSchedulesHaveATimeZone(t *testing.T) {
 			}
 			put := func(id, body string) saved {
 				t.Helper()
+				if path == "/api/reports" { // an update names it and its sections
+					body = `{"name":"zone ` + f.tag + `",` + kind.body + `,` + strings.Replace(body[1:], `"name"`, `"description"`, 1)
+				}
 				rec := f.call(f.root, "PUT", path+"/"+id, body)
 				if rec.Code != 200 {
 					t.Fatalf("update with %s: %d %s", body, rec.Code, rec.Body)

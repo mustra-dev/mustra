@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -565,7 +566,7 @@ func (s *Server) runDueReports(ctx context.Context) {
 	for _, rep := range due {
 		// The next slot is booked before the work, so a report that fails
 		// does not stay due and run again every minute.
-		next, err := computeNextRun(rep.ScheduleKind, rep.TimeOfDay, rep.Weekday, time.Now().UTC())
+		next, err := maintenance.NextRun(rep.ScheduleKind, rep.TimeOfDay, rep.Weekday, rep.Timezone, time.Now().UTC())
 		if err != nil {
 			s.logger.Warn("reports: bad schedule", "report", rep.Name, "error", err)
 			next = nil

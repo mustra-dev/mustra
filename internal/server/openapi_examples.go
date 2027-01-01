@@ -191,7 +191,7 @@ const (
 	// A webhook trigger fires only when its URL is called; its token is
 	// returned once, when it is created.
 	// One group's temporary folders, weekly.
-	yaraScheduleExample = `{"name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["<rule-id>"], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "time_budget_seconds": 300, "enabled": true}`
+	yaraScheduleExample = `{"name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["<rule-id>"], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "timezone": "UTC", "time_budget_seconds": 300, "enabled": true}`
 
 	// Saved off: a finding trigger acts on endpoints by itself once enabled.
 	playbookFindingTriggerExample = `{"playbook_id": "pb-61a3b2f60a1ace8deee382700533b5a5", "kind": "finding", "enabled": false, "finding_kinds": ["yara"], "severity": "critical", "min_interval_seconds": 3600, "max_endpoints_per_hour": 5}`
@@ -223,6 +223,7 @@ const (
 		"schedule_kind": "weekly",
 		"time_of_day": "07:00",
 		"weekday": 1,
+		"timezone": "UTC",
 		"destination": "webhook",
 		"target": "https://hooks.example.com/reports/patching",
 		"webhook_style": "slack"

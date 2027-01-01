@@ -125,9 +125,15 @@ func moveZonedSchedules(ctx context.Context, tx pgx.Tx) (int64, error) {
 	}
 	var moved int64
 	now := time.Now()
-	for table, kind := range map[string]string{"scheduled_actions": "kind", "patch_schedules": "kind", "playbooks": "schedule_kind"} {
-		rows, err := tx.Query(ctx, `SELECT id, `+kind+`, time_of_day, weekday, timezone FROM `+table+`
-WHERE timezone <> 'UTC' AND `+kind+` IN ('daily','weekly') AND next_run_at <= now()`)
+	for _, t := range []struct{ table, kind, also string }{
+		{"scheduled_actions", "kind", "wake_started_at = NULL, "},
+		{"patch_schedules", "kind", "wake_started_at = NULL, "},
+		{"playbooks", "schedule_kind", "wake_started_at = NULL, "},
+		{"reports", "schedule_kind", ""},
+		{"yara_schedules", "kind", ""},
+	} {
+		rows, err := tx.Query(ctx, `SELECT id, `+t.kind+`, time_of_day, weekday, timezone FROM `+t.table+`
+WHERE timezone <> 'UTC' AND `+t.kind+` IN ('daily','weekly') AND next_run_at <= now()`)
 		if err != nil {
 			return 0, err
 		}
@@ -140,7 +146,7 @@ WHERE timezone <> 'UTC' AND `+kind+` IN ('daily','weekly') AND next_run_at <= no
 			if err != nil {
 				continue // the steps after this move it by whole days
 			}
-			n, err := execCount(ctx, tx, `UPDATE `+table+` SET wake_started_at = NULL, next_run_at = $2 WHERE id = $1`, d.ID, next)
+			n, err := execCount(ctx, tx, `UPDATE `+t.table+` SET `+t.also+`next_run_at = $2 WHERE id = $1`, d.ID, next)
 			if err != nil {
 				return 0, err
 			}

@@ -37,12 +37,14 @@ type Report struct {
 	SectionCount int             `json:"section_count"`
 	Enabled      bool            `json:"enabled"`
 
-	ScheduleKind string     `json:"schedule_kind"`
-	TimeOfDay    string     `json:"time_of_day"`
-	Weekday      *int       `json:"weekday,omitempty"`
-	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
-	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
-	LastError    string     `json:"last_error,omitempty"`
+	ScheduleKind string `json:"schedule_kind"`
+	TimeOfDay    string `json:"time_of_day"`
+	Weekday      *int   `json:"weekday,omitempty"`
+	// Timezone is the zone TimeOfDay and Weekday are in.
+	Timezone  string     `json:"timezone"`
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
+	LastRunAt *time.Time `json:"last_run_at,omitempty"`
+	LastError string     `json:"last_error,omitempty"`
 
 	Destination  string `json:"destination"`
 	Target       string `json:"target"`
@@ -75,14 +77,14 @@ type ReportRun struct {
 }
 
 const reportColumns = `id, name, description, sections, enabled, schedule_kind, time_of_day,
-       weekday, next_run_at, last_run_at, last_error, destination, target, webhook_style, email_template,
+       weekday, timezone, next_run_at, last_run_at, last_error, destination, target, webhook_style, email_template,
        created_at, created_by, updated_at, updated_by`
 
 func scanReport(scan func(dest ...any) error) (Report, error) {
 	var r Report
 	var sections, emailTemplate []byte
 	err := scan(&r.ID, &r.Name, &r.Description, &sections, &r.Enabled, &r.ScheduleKind,
-		&r.TimeOfDay, &r.Weekday, &r.NextRunAt, &r.LastRunAt, &r.LastError,
+		&r.TimeOfDay, &r.Weekday, &r.Timezone, &r.NextRunAt, &r.LastRunAt, &r.LastError,
 		&r.Destination, &r.Target, &r.WebhookStyle, &emailTemplate,
 		&r.CreatedAt, &r.CreatedBy, &r.UpdatedAt, &r.UpdatedBy)
 	if err != nil {
@@ -140,18 +142,18 @@ func (s *Store) UpsertReport(ctx context.Context, r Report, nextRun *time.Time) 
 	}
 	_, err = s.pool.Exec(ctx, `
 INSERT INTO reports (id, name, description, sections, enabled, schedule_kind, time_of_day,
-                     weekday, next_run_at, destination, target, webhook_style, created_by, updated_by, email_template)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14)
+                     weekday, next_run_at, destination, target, webhook_style, created_by, updated_by, email_template, timezone)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14,$15)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, description = EXCLUDED.description, sections = EXCLUDED.sections,
   enabled = EXCLUDED.enabled, schedule_kind = EXCLUDED.schedule_kind,
-  time_of_day = EXCLUDED.time_of_day, weekday = EXCLUDED.weekday,
+  time_of_day = EXCLUDED.time_of_day, weekday = EXCLUDED.weekday, timezone = EXCLUDED.timezone,
   next_run_at = EXCLUDED.next_run_at, destination = EXCLUDED.destination,
   target = EXCLUDED.target, webhook_style = EXCLUDED.webhook_style,
   email_template = EXCLUDED.email_template,
   updated_at = now(), updated_by = EXCLUDED.updated_by`,
 		r.ID, r.Name, r.Description, sections, r.Enabled, r.ScheduleKind, r.TimeOfDay,
-		r.Weekday, nextRun, r.Destination, r.Target, r.WebhookStyle, r.UpdatedBy, emailTemplate)
+		r.Weekday, nextRun, r.Destination, r.Target, r.WebhookStyle, r.UpdatedBy, emailTemplate, r.Timezone)
 	if err != nil {
 		return fmt.Errorf("upsert report: %w", err)
 	}

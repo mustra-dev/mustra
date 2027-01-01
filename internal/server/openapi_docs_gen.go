@@ -3204,6 +3204,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "reportRequest is a whole report. Of one that exists, everything but the name and the sections may be left out and then stays as it is.",
 		Fields: map[string]string{
 			"EmailTemplate": "EmailTemplate overrides the email this report goes out as.",
+			"Timezone":      "Timezone is the IANA name of the zone time_of_day and weekday are in, such as Europe/Berlin. A request with a time_of_day and no timezone means UTC.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.reportRunResponse": {
@@ -5113,6 +5114,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.Report": {
 		Fields: map[string]string{
 			"EmailTemplate": "EmailTemplate overrides the email this report goes out as. Blank fields use Administration → Email's.",
+			"Timezone":      "Timezone is the zone TimeOfDay and Weekday are in.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ReportRun": {
@@ -5459,7 +5461,8 @@ var typeDocs = map[string]typeDoc{
 			"Paths":             "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
 			"RuleIDs":           "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
 			"TimeBudgetSeconds": "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
-			"TimeOfDay":         "HH:MM, UTC",
+			"TimeOfDay":         "HH:MM in timezone",
+			"Timezone":          "Timezone is the IANA name of the zone time_of_day and weekday are in, such as Europe/Berlin. A request with a time_of_day and no timezone means UTC.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/version.Info": {

@@ -38,7 +38,7 @@ A report is a page of tables and charts, rendered on a schedule or by hand, and 
 
 1. Open **Reports**. Under **New report**, give it a **Name** and a **Description** (the line under the title).
 2. Under **Sections**, choose **Add a section** for each part: its **Data** source (or a **Saved query**), what to **Count by** (blank for a table), the **Columns**, a filter (**Only rows where this column… contains**, prefix `!` to exclude) and a **Row limit**. **Start from** fills in a whole report from a template (**Weekly fleet health**, **Patch status**, **Security posture**, **Changes and deployments**) that you can then change.
-3. Choose the **Schedule**: **Only when run by hand**, **Daily** or **Weekly**. A schedule asks for the time (**At**, in UTC), and weekly also for the **Weekday**.
+3. Choose the **Schedule**: **Only when run by hand**, **Daily** or **Weekly**. A schedule asks for the time (**At**) and its **Time zone**, which starts as your browser's, and weekly also for the **Weekday**. The time stays the same when that zone's clocks change to or from summer time. One from before server 1.56.0 is in UTC and runs as it did until you edit it and choose another zone.
 4. Choose **Deliver to**:
    - **Nowhere — read it here** keeps the rendering in mustra only.
    - **Email**: put addresses separated by commas in **Email addresses**; **Send it to me** adds your own when your account has one. Email must be set up under [Administration → Email](administration.md) first. **Customize this report's email** lets you override the subject, plain text and HTML for this report; leave them blank to use the wording from Administration → Email.

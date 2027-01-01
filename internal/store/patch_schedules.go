@@ -77,7 +77,7 @@ func scanPatchSchedule(row pgx.Row) (*PatchSchedule, error) {
 }
 
 // CreatePatchSchedule inserts a schedule. nextRunAt should already be
-// computed by the caller (see server/patch_scheduler.go's computeNextRun)
+// computed by the caller (maintenance.NextRun)
 // so the store layer doesn't need to know timezone/cadence rules.
 func (s *Store) CreatePatchSchedule(ctx context.Context, sched PatchSchedule) (*PatchSchedule, error) {
 	// target_agents is NOT NULL: a nil slice would be encoded as NULL.

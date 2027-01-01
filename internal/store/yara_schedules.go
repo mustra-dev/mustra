@@ -33,8 +33,12 @@ type YaraSchedule struct {
 
 	Kind      string     `json:"kind"` // once | daily | weekly
 	RunAt     *time.Time `json:"run_at,omitempty"`
-	TimeOfDay string     `json:"time_of_day"` // HH:MM, UTC
+	TimeOfDay string     `json:"time_of_day"` // HH:MM in timezone
 	Weekday   *int       `json:"weekday,omitempty"`
+	// Timezone is the IANA name of the zone time_of_day and weekday are in,
+	// such as Europe/Berlin. A request with a time_of_day and no timezone
+	// means UTC.
+	Timezone string `json:"timezone"`
 
 	Enabled   bool       `json:"enabled"`
 	LastRunAt *time.Time `json:"last_run_at,omitempty" api:"readonly"`
@@ -48,12 +52,12 @@ type YaraSchedule struct {
 }
 
 const yaraScheduleColumns = `id, name, paths, rule_ids, exclude, max_file_bytes, time_budget_seconds, all_endpoints,
-	agent_ids, group_ids, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, last_result, created_at, created_by`
+	agent_ids, group_ids, kind, run_at, time_of_day, weekday, timezone, enabled, last_run_at, next_run_at, last_result, created_at, created_by`
 
 func scanYaraSchedule(row pgx.Row) (YaraSchedule, error) {
 	var y YaraSchedule
 	err := row.Scan(&y.ID, &y.Name, &y.Paths, &y.RuleIDs, &y.Exclude, &y.MaxFileBytes, &y.TimeBudgetSeconds, &y.AllEndpoints,
-		&y.AgentIDs, &y.GroupIDs, &y.Kind, &y.RunAt, &y.TimeOfDay, &y.Weekday, &y.Enabled, &y.LastRunAt, &y.NextRunAt,
+		&y.AgentIDs, &y.GroupIDs, &y.Kind, &y.RunAt, &y.TimeOfDay, &y.Weekday, &y.Timezone, &y.Enabled, &y.LastRunAt, &y.NextRunAt,
 		&y.LastResult, &y.CreatedAt, &y.CreatedBy)
 	return y, err
 }
@@ -99,14 +103,14 @@ func (s *Store) GetYaraSchedule(ctx context.Context, id string) (*YaraSchedule, 
 func (y YaraSchedule) args() []any {
 	return []any{y.ID, y.Name, nonNilStrings(y.Paths), nonNilStrings(y.RuleIDs), nonNilStrings(y.Exclude), y.MaxFileBytes,
 		y.TimeBudgetSeconds, y.AllEndpoints, nonNilStrings(y.AgentIDs), nonNilStrings(y.GroupIDs), y.Kind, y.RunAt,
-		y.TimeOfDay, y.Weekday, y.Enabled, y.NextRunAt, y.CreatedBy}
+		y.TimeOfDay, y.Weekday, y.Enabled, y.NextRunAt, y.CreatedBy, y.Timezone}
 }
 
 func (s *Store) CreateYaraSchedule(ctx context.Context, y YaraSchedule) (*YaraSchedule, error) {
 	out, err := scanYaraSchedule(s.pool.QueryRow(ctx, `
 INSERT INTO yara_schedules (id, name, paths, rule_ids, exclude, max_file_bytes, time_budget_seconds, all_endpoints,
-	agent_ids, group_ids, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+	agent_ids, group_ids, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by, timezone)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 RETURNING `+yaraScheduleColumns, y.args()...))
 	if err != nil {
 		return nil, fmt.Errorf("create yara schedule: %w", err)
@@ -120,7 +124,7 @@ func (s *Store) UpdateYaraSchedule(ctx context.Context, y YaraSchedule) (*YaraSc
 	out, err := scanYaraSchedule(s.pool.QueryRow(ctx, `
 UPDATE yara_schedules SET name = $2, paths = $3, rule_ids = $4, exclude = $5, max_file_bytes = $6, time_budget_seconds = $7,
 	all_endpoints = $8, agent_ids = $9, group_ids = $10, kind = $11, run_at = $12, time_of_day = $13, weekday = $14,
-	enabled = $15, next_run_at = $16, created_by = $17
+	enabled = $15, next_run_at = $16, created_by = $17, timezone = $18
 WHERE id = $1 RETURNING `+yaraScheduleColumns, y.args()...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

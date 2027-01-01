@@ -362,12 +362,6 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 	return started, failed
 }
 
-// computeNextRun is maintenance.NextRun in UTC, for the schedules that have
-// no time zone (reports and YARA scans).
-func computeNextRun(kind, timeOfDay string, weekday *int, from time.Time) (*time.Time, error) {
-	return maintenance.NextRun(kind, timeOfDay, weekday, "", from)
-}
-
 // patchSchedulerLoop polls for due schedules once a minute and fires them.
 // A minute of slop on "daily at 03:00" is a fine tradeoff for not needing
 // a precise timer-per-schedule — patch deployment windows are never
