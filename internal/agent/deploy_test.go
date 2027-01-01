@@ -185,7 +185,7 @@ func TestDeployRebootCheckpointDoesNotRepeatCommands(t *testing.T) {
 	if e := r.run(context.Background()); !errors.As(e, &wait) {
 		t.Fatal("validation did not wait for actual reboot", e)
 	}
-	r.st.RebootAt -= 3600 // A different boot time simulates the next boot without rebooting the test host.
+	restartEndpoint(r)
 	if e := r.run(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -228,7 +228,7 @@ func TestDeployRestartsOnce(t *testing.T) {
 		e := r.run(context.Background())
 		for ; errors.As(e, &wait) && wait.status == "reboot_required" && restarts < 5; e = r.run(context.Background()) {
 			restarts++
-			r.st.RebootAt -= 3600
+			restartEndpoint(r)
 		}
 		if e != nil || restarts != c.want {
 			t.Errorf("%s: %d restarts, %v; want %d", c.name, restarts, e, c.want)

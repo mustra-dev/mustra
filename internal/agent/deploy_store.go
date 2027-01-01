@@ -26,6 +26,7 @@ type deployState struct {
 	ActiveStep           string          `json:"active_step,omitempty"`
 	Cancel               bool            `json:"cancel"`
 	RebootAt             uint64          `json:"reboot_at,omitempty"`
+	RebootFrom           bootMark        `json:"reboot_from,omitzero"`
 	Updated              time.Time       `json:"updated"`
 	// Begun is set once a step has been started: from then on the job only
 	// expires while it waits.

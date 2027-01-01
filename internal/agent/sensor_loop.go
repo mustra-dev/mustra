@@ -694,7 +694,7 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 				if len(waiting) == 0 {
 					waiting = targeted
 				}
-				a.rememberPatchVerification(patchVerification{RunID: runID, ActionID: actionID, Names: waiting, Saved: time.Now(),
+				a.rememberPatchVerification(patchVerification{RunID: runID, ActionID: actionID, Names: waiting, Saved: time.Now(), From: markBoot(ctx),
 					Restarting: restarting, Baseline: &baseline, KernelUpdates: health.KernelUpdates})
 			}
 			a.reportActionResult(ctx, proto.AgentActionResult{

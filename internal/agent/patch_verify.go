@@ -23,6 +23,7 @@ type patchVerification struct {
 	ActionID string    `json:"action_id"`
 	Names    []string  `json:"names"`
 	Saved    time.Time `json:"saved"`
+	From     bootMark  `json:"from,omitzero"`
 	// Restarting: the job scheduled the restart itself, so the endpoint is
 	// also held to staying up for patchStabilityWindow after it boots.
 	Restarting bool `json:"restarting,omitempty"`
@@ -140,7 +141,7 @@ func (a *Agent) verifyPatchesAfterRestart(ctx context.Context) {
 		case time.Since(v.Saved) > patchVerificationMaxAge:
 			a.replacePatchVerification(v.ActionID, nil)
 			continue
-		case !v.Saved.Before(boot):
+		case !v.From.restartedSince(ctx, v.Saved.Before(boot)):
 			continue // still waiting on its restart
 		case v.VerifiedBoot != 0:
 			// Checked in an earlier start; only the stability report is
@@ -173,7 +174,7 @@ func (a *Agent) verifyPatchesAfterRestart(ctx context.Context) {
 		}
 		switch {
 		case again && res.OK:
-			v.Saved = time.Now()
+			v.Saved, v.From = time.Now(), markBoot(ctx)
 			a.replacePatchVerification(v.ActionID, &v)
 		case res.OK && v.Restarting:
 			v.VerifiedBoot = boot.Unix()

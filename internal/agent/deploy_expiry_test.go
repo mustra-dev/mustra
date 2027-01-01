@@ -65,11 +65,17 @@ func TestDeployExpiryBoundsWaiting(t *testing.T) {
 	if e := r.run(context.Background()); !errors.As(e, &wait) {
 		t.Fatalf("expected the reboot checkpoint: %v", e)
 	}
-	r.st.RebootAt -= 600
+	restartEndpoint(r)
 	r.st.Job.ExpiresAt = time.Now().Add(-time.Second)
 	if e := r.run(context.Background()); e != nil {
 		t.Fatalf("validation after a late restart: %v", e)
 	}
+}
+
+// restartEndpoint makes the job's record look like one of an earlier boot.
+func restartEndpoint(r *deployRunner) {
+	r.st.RebootAt -= 3600
+	r.st.RebootFrom = bootMark{BootID: "another boot", Process: "another process", Uptime: 1 << 40}
 }
 
 // Windows, and Linux in a container, work the boot time out from the clock and
@@ -89,6 +95,24 @@ func TestDeployRebootIsNotAClockCorrection(t *testing.T) {
 			t.Fatalf("boot time %d: %v", at, e)
 		}
 	}
+	// Hours off, as with a dead battery: still the same boot, which the system
+	// says itself, and where it does not, the agent is still the same process.
+	oldID := hostBootID
+	t.Cleanup(func() { hostBootID = oldID })
+	for _, id := range []string{"boot-1", ""} {
+		hostBootID = func() string { return id }
+		r.st.RebootFrom.BootID = id
+		if id != "" {
+			r.st.RebootFrom.Process = "the agent before"
+		} else {
+			r.st.RebootFrom.Process = thisProcess
+		}
+		boot += 7200
+		if e := r.run(context.Background()); !errors.As(e, &wait) || wait.status != "reboot_required" {
+			t.Fatalf("clock set two hours on, boot ID %q: %v", id, e)
+		}
+	}
+	r.st.RebootFrom = bootMark{} // as an agent before 1.45.0 left it
 	boot += 90
 	if e := r.run(context.Background()); e != nil {
 		t.Fatalf("after the restart: %v", e)
