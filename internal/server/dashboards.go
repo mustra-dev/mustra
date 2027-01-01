@@ -1,12 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -530,9 +532,25 @@ func describeThreshold(t panelThreshold) string {
 		return what + " is not zero"
 	}
 	if t.Percent {
-		return fmt.Sprintf("%s %s %.0f%%", what, ops[t.Op], t.Value)
+		return fmt.Sprintf("%s %s %s%%", what, ops[t.Op], exactNumber(t.Value))
 	}
-	return fmt.Sprintf("%s %s %.0f", what, ops[t.Op], t.Value)
+	return fmt.Sprintf("%s %s %s", what, ops[t.Op], exactNumber(t.Value))
+}
+
+// exactNumber is a number as somebody typed it: 99.5 and not 100.
+func exactNumber(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// measuredNumber is v with at most one decimal, or as many as it takes not
+// to read as the threshold it is on one side of: 99.97 is "below 100", and
+// "is 100%; alert when share < 100%" is no explanation.
+func measuredNumber(v, threshold float64) string {
+	for decimals := 1; decimals <= 6; decimals++ {
+		scale := math.Pow10(decimals)
+		if r := math.Round(v*scale) / scale; cmp.Compare(r, threshold) == cmp.Compare(v, threshold) {
+			return exactNumber(r)
+		}
+	}
+	return exactNumber(v)
 }
 
 // --- sampling -------------------------------------------------------------
@@ -689,7 +707,11 @@ func (s *Server) guideAlerts(ctx context.Context) ([]guideItem, error) {
 		if cond.Percent {
 			unit = "%"
 		}
-		detail := fmt.Sprintf("%s on %q is %.0f%s; alert when %s.", panel.Title, db.Name, v, unit, describeThreshold(cond))
+		limit := cond.Value
+		if cond.Op == "zero" || cond.Op == "nonzero" {
+			limit = 0
+		}
+		detail := fmt.Sprintf("%s on %q is %s%s; alert when %s.", panel.Title, db.Name, measuredNumber(v, limit), unit, describeThreshold(cond))
 		state := "ok"
 		if holds {
 			state = "triggered"
