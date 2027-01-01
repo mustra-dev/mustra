@@ -67,7 +67,7 @@ while true; do
   elif [ ! -x "$agent" ] || [ ! -f /opt/mustra-agent/service.env ] || [ "$(cat "$build_marker" 2>/dev/null)" != "$build_id" ]; then
     if [ -z "$server" ]; then
       echo "[mustra] set server_url in the add-on's configuration" >&2
-    elif code=$(curl -fsSL --retry 3 --retry-all-errors "${auth[@]}" -w '%{http_code}' "$server/install.sh$install_query" -o /tmp/install.sh); then
+    elif code=$(curl -fsSL --retry 3 --retry-all-errors ${auth[@]+"${auth[@]}"} -w '%{http_code}' "$server/install.sh$install_query" -o /tmp/install.sh); then
       # A failed install leaves the previous agent in place (the installer
       # stages and verifies before replacing), so carry on and start it.
       if [ "$no_remote_code" = true ] && [ "$(sha256sum /tmp/install.sh | cut -d ' ' -f1)" != "$install_sha256" ]; then
