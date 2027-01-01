@@ -53,6 +53,7 @@ func (s *Store) ReplaceComplianceResults(ctx context.Context, agentID, policyID 
 		return fmt.Errorf("clear compliance results: %w", err)
 	}
 	for _, r := range rows {
+		makeStorable(&r.CheckID, &r.Title, &r.Severity, &r.State, &r.Detail)
 		if _, err := tx.Exec(ctx, `
 INSERT INTO compliance_results (agent_id, policy_id, check_id, title, severity, state, detail, checked_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7, now())`,
