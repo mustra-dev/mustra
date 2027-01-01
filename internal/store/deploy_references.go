@@ -185,10 +185,12 @@ func (s *Store) RetireDeployRevision(ctx context.Context, id string, entirePacka
 	if _, e = tx.Exec(ctx, `UPDATE deploy_revisions SET retired=true, retired_note=$4, retired_by=$5, retired_at=now() WHERE package_id=$2 AND published AND NOT retired AND (id=$1 OR $3)`, id, pkg, entirePackage, note, by); e != nil {
 		return e
 	}
+	// The current version is the one published last, which may not be the one
+	// written last, and stays current when another is retired.
 	// A Self Service pin on a version just retired is cleared, so Self
 	// Service falls back to the package's current version rather than
 	// offering one that can no longer be installed.
-	_, e = tx.Exec(ctx, `UPDATE software_packages SET deploy_revision=coalesce((SELECT id FROM deploy_revisions WHERE package_id=$1 AND published AND NOT retired ORDER BY created_at DESC LIMIT 1),deploy_revision),enabled=CASE WHEN $2 THEN false ELSE enabled END,self_service_revision=CASE WHEN self_service_revision IN (SELECT id FROM deploy_revisions WHERE package_id=$1 AND retired) THEN '' ELSE self_service_revision END,updated_at=now() WHERE id=$1`, pkg, entirePackage)
+	_, e = tx.Exec(ctx, `UPDATE software_packages SET deploy_revision=CASE WHEN deploy_revision IN (SELECT id FROM deploy_revisions WHERE package_id=$1 AND published AND NOT retired) THEN deploy_revision ELSE coalesce((SELECT id FROM deploy_revisions WHERE package_id=$1 AND published AND NOT retired ORDER BY created_at DESC LIMIT 1),deploy_revision) END,enabled=CASE WHEN $2 THEN false ELSE enabled END,self_service_revision=CASE WHEN self_service_revision IN (SELECT id FROM deploy_revisions WHERE package_id=$1 AND retired) THEN '' ELSE self_service_revision END,updated_at=now() WHERE id=$1`, pkg, entirePackage)
 	if e != nil {
 		return e
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -361,49 +362,10 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 	return started, failed
 }
 
-// computeNextRun returns the next UTC time a daily/weekly schedule should
-// fire, strictly after `from` (last-run time, or the schedule's creation
-// time for its first occurrence). Returns nil for "once" — those don't
-// repeat, so there is no next run once they've fired.
+// computeNextRun is maintenance.NextRun in UTC, for the schedules that have
+// no time zone (reports and YARA scans).
 func computeNextRun(kind, timeOfDay string, weekday *int, from time.Time) (*time.Time, error) {
-	from = from.UTC()
-	switch kind {
-	case "once":
-		return nil, nil
-	case "daily":
-		hh, mm, err := parseHHMM(timeOfDay)
-		if err != nil {
-			return nil, err
-		}
-		next := time.Date(from.Year(), from.Month(), from.Day(), hh, mm, 0, 0, time.UTC)
-		if !next.After(from) {
-			next = next.AddDate(0, 0, 1)
-		}
-		return &next, nil
-	case "weekly":
-		if weekday == nil || *weekday < 0 || *weekday > 6 {
-			return nil, fmt.Errorf("weekly schedule needs a weekday (0=Sunday..6=Saturday)")
-		}
-		hh, mm, err := parseHHMM(timeOfDay)
-		if err != nil {
-			return nil, err
-		}
-		next := time.Date(from.Year(), from.Month(), from.Day(), hh, mm, 0, 0, time.UTC)
-		for int(next.Weekday()) != *weekday || !next.After(from) {
-			next = next.AddDate(0, 0, 1)
-		}
-		return &next, nil
-	default:
-		return nil, fmt.Errorf("unknown schedule kind: %q (want once, daily, or weekly)", kind)
-	}
-}
-
-func parseHHMM(s string) (hour, minute int, err error) {
-	t, err := time.Parse("15:04", s)
-	if err != nil {
-		return 0, 0, fmt.Errorf("time_of_day must be HH:MM (24-hour, UTC): %w", err)
-	}
-	return t.Hour(), t.Minute(), nil
+	return maintenance.NextRun(kind, timeOfDay, weekday, "", from)
 }
 
 // patchSchedulerLoop polls for due schedules once a minute and fires them.
@@ -444,7 +406,7 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		// Before waking anything: a held schedule keeps its cadence but
 		// sends nothing until its failed run is released.
 		if sched.HeldRunID != "" {
-			next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
+			next, err := maintenance.NextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, sched.Timezone, time.Now().UTC())
 			if err == nil {
 				err = s.store.SkipHeldPatchSchedule(ctx, sched.ID, sched.NextRunAt, next)
 			}
@@ -481,7 +443,7 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		if len(agents) == 0 {
 			// Nothing in reach this time; the schedule keeps its cadence
 			// rather than being retried every minute.
-			if next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC()); err == nil {
+			if next, err := maintenance.NextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, sched.Timezone, time.Now().UTC()); err == nil {
 				if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, sched.NextRunAt, time.Now().UTC(), next); err != nil {
 					s.logger.Warn("mark patch schedule run failed", "schedule", sched.Name, "error", err)
 				}
@@ -508,7 +470,7 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		// Booked before sending, which can take minutes: a server that stops
 		// midway would otherwise start with the schedule still due, and send
 		// the whole run again.
-		next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
+		next, err := maintenance.NextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, sched.Timezone, time.Now().UTC())
 		if err != nil {
 			s.logger.Warn("compute next patch schedule run failed", "schedule", sched.Name, "error", err)
 			next = nil
@@ -612,7 +574,7 @@ func (s *Server) mayStillOverrideWindows(ctx context.Context, author, what strin
 func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.PatchSchedule, targetDesc string, open *store.RingRollout) {
 	now := time.Now().UTC()
 	mark := func() {
-		next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, now)
+		next, err := maintenance.NextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, sched.Timezone, now)
 		if err != nil {
 			next = nil
 		}

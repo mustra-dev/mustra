@@ -32,13 +32,15 @@ type PatchSchedule struct {
 	TargetAgents []string   `json:"target_agents"`
 	Kind         string     `json:"kind"` // "once" | "daily" | "weekly"
 	RunAt        *time.Time `json:"run_at"`
-	TimeOfDay    string     `json:"time_of_day"` // "HH:MM" UTC
+	TimeOfDay    string     `json:"time_of_day"` // "HH:MM" in Timezone
 	Weekday      *int       `json:"weekday"`     // 0 (Sunday) - 6
-	Enabled      bool       `json:"enabled"`
-	LastRunAt    *time.Time `json:"last_run_at"`
-	NextRunAt    *time.Time `json:"next_run_at"`
-	CreatedAt    time.Time  `json:"created_at"`
-	CreatedBy    string     `json:"created_by"`
+	// Timezone is the IANA name of the zone TimeOfDay and Weekday are in.
+	Timezone  string     `json:"timezone"`
+	Enabled   bool       `json:"enabled"`
+	LastRunAt *time.Time `json:"last_run_at"`
+	NextRunAt *time.Time `json:"next_run_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	CreatedBy string     `json:"created_by"`
 	// PlanID, when set, rolls each firing out ring by ring through that
 	// deployment plan instead of patching every target at once.
 	PlanID string `json:"plan_id"`
@@ -61,11 +63,11 @@ type PatchSchedule struct {
 	HeldReason string `json:"held_reason,omitempty"`
 }
 
-const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id, wake_minutes, wake_started_at, held_run_id, held_reason, restart_mode, restart_warn_minutes, override_windows`
+const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id, wake_minutes, wake_started_at, held_run_id, held_reason, restart_mode, restart_warn_minutes, override_windows, timezone`
 
 func scanPatchSchedule(row pgx.Row) (*PatchSchedule, error) {
 	var s PatchSchedule
-	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID, &s.WakeMinutes, &s.WakeStartedAt, &s.HeldRunID, &s.HeldReason, &s.RestartMode, &s.RestartWarnMinutes, &s.OverrideWindows); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID, &s.WakeMinutes, &s.WakeStartedAt, &s.HeldRunID, &s.HeldReason, &s.RestartMode, &s.RestartWarnMinutes, &s.OverrideWindows, &s.Timezone); err != nil {
 		return nil, err
 	}
 	if s.TargetAgents == nil {
@@ -83,13 +85,13 @@ func (s *Store) CreatePatchSchedule(ctx context.Context, sched PatchSchedule) (*
 		sched.TargetAgents = []string{}
 	}
 	const q = `
-INSERT INTO patch_schedules (id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by, plan_id, wake_minutes, restart_mode, restart_warn_minutes, override_windows)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+INSERT INTO patch_schedules (id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by, plan_id, wake_minutes, restart_mode, restart_warn_minutes, override_windows, timezone)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 RETURNING ` + patchScheduleColumns
 	row := s.pool.QueryRow(ctx, q, sched.ID, sched.Name, sched.TargetOS, sched.TargetSite, sched.TargetAgent,
 		sched.TargetAgents, sched.TargetVulnID,
 		sched.Kind, sched.RunAt, sched.TimeOfDay, sched.Weekday, sched.Enabled, sched.NextRunAt, sched.CreatedBy, sched.PlanID, sched.WakeMinutes,
-		sched.RestartMode, sched.RestartWarnMinutes, sched.OverrideWindows)
+		sched.RestartMode, sched.RestartWarnMinutes, sched.OverrideWindows, orUTC(sched.Timezone))
 	out, err := scanPatchSchedule(row)
 	if err != nil {
 		return nil, fmt.Errorf("create patch schedule: %w", err)
@@ -118,19 +120,19 @@ WITH old AS (
   SELECT id,
     enabled OR COALESCE(kind = 'once' AND last_run_at >= run_at AND $12::timestamptz > now(), false) AS armed,
     enabled AND kind = $8 AND time_of_day = $10 AND weekday IS NOT DISTINCT FROM $11::integer
-      AND run_at IS NOT DISTINCT FROM $9::timestamptz AS same_cadence
+      AND (kind = 'once' OR timezone = $19) AND run_at IS NOT DISTINCT FROM $9::timestamptz AS same_cadence
   FROM patch_schedules WHERE id = $1 FOR UPDATE
 )
 UPDATE patch_schedules p SET name = $2, target_os = $3, target_site = $4, target_agent = $5, target_agents = $6,
   target_vuln_id = $7, kind = $8, run_at = $9, time_of_day = $10, weekday = $11, enabled = old.armed,
   next_run_at = CASE WHEN old.same_cadence THEN p.next_run_at WHEN old.armed THEN $12::timestamptz END,
   wake_started_at = CASE WHEN old.same_cadence THEN p.wake_started_at END,
-  created_by = $13, plan_id = $14, wake_minutes = $15, restart_mode = $16, restart_warn_minutes = $17, override_windows = $18
+  created_by = $13, plan_id = $14, wake_minutes = $15, restart_mode = $16, restart_warn_minutes = $17, override_windows = $18, timezone = $19
 FROM old WHERE p.id = old.id
 RETURNING `
 	row := s.pool.QueryRow(ctx, q+qualified("p", patchScheduleColumns), sched.ID, sched.Name, sched.TargetOS, sched.TargetSite, sched.TargetAgent,
 		sched.TargetAgents, sched.TargetVulnID, sched.Kind, sched.RunAt, sched.TimeOfDay, sched.Weekday, sched.NextRunAt,
-		sched.CreatedBy, sched.PlanID, sched.WakeMinutes, sched.RestartMode, sched.RestartWarnMinutes, sched.OverrideWindows)
+		sched.CreatedBy, sched.PlanID, sched.WakeMinutes, sched.RestartMode, sched.RestartWarnMinutes, sched.OverrideWindows, orUTC(sched.Timezone))
 	out, err := scanPatchSchedule(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -139,6 +141,14 @@ RETURNING `
 		return nil, fmt.Errorf("update patch schedule: %w", err)
 	}
 	return out, nil
+}
+
+// orUTC is the zone a schedule is stored with.
+func orUTC(zone string) string {
+	if zone == "" {
+		return "UTC"
+	}
+	return zone
 }
 
 // qualified prefixes each of a comma-separated list of columns with a table

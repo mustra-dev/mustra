@@ -24,7 +24,10 @@ func verifyForTest(t *testing.T, v patchVerification) (results []proto.AgentActi
 	a := New(Config{})
 	a.store, a.agentID = st, "agt-test"
 	a.pub = newDurablePublisher(&gonats.Conn{}, nil, st, slog.Default()) // never connected: reports are buffered
-	v.RunID, v.ActionID, v.Saved = "run", "act", time.Now().Add(-2*time.Hour)
+	v.RunID, v.ActionID = "run", "act"
+	if v.Saved.IsZero() {
+		v.Saved = time.Now().Add(-2 * time.Hour)
+	}
 	oldBoot := hostBootTime
 	defer func() { hostBootTime = oldBoot }()
 	hostBootTime = func(context.Context) (uint64, error) { return uint64(time.Now().Add(-time.Hour).Unix()), nil }

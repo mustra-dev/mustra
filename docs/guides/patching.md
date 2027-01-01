@@ -41,7 +41,7 @@ An LXC set up with the [Proxmox VE community scripts](https://community-scripts.
 
 A daily or weekly schedule fires once at its time on each day it covers; a one-off schedule fires once and then disables itself. If none of its endpoints was online then, you are notified, because it does not try again.
 
-Times are kept in UTC, so a daily or weekly run comes an hour earlier or later by your clock after it changes to or from summer time: **edit** the schedule to move it back. A run that came due while the server was down starts when the server is back, once.
+The time is in the schedule's **Time zone**, which starts as your browser's, and stays the same when its clocks change to or from summer time. On the day they skip that time the run starts as much later; a time that comes twice gives one run. A schedule from before server 1.55.0 is in UTC and runs as it did: **edit** it to choose another zone. A run that came due while the server was down starts when the server is back, once.
 
 A schedule whose author was deleted or deactivated is paused, and you are notified: save it again under an active account and turn it on.
 

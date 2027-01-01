@@ -392,7 +392,7 @@
         <p class="hint">
           Run a package on a cadence. Firing one goes through exactly the same path as deploying it by hand —
           applicability is evaluated fresh, parameters are resolved and validated, files are staged — so a
-          schedule cannot quietly behave differently from the thing you tested. Times are UTC.
+          schedule cannot quietly behave differently from the thing you tested.
         </p>
         <div class="table-scroll">
           <table>
@@ -419,13 +419,14 @@
             <option value="weekly">Every week</option>
             <option value="once">Once</option>
           </select></div>
-          <div class="field" id="sc-time-field"><label for="sc-time">At (UTC)</label><input id="sc-time" type="time" value="03:00"></div>
+          <div class="field" id="sc-time-field"><label for="sc-time">At</label><input id="sc-time" type="time" value="03:00"></div>
+          <div class="field" id="sc-zone-field"><label for="sc-zone">Time zone</label><select id="sc-zone"></select></div>
           <div class="field" id="sc-weekday-field" hidden><label for="sc-weekday">On</label><select id="sc-weekday">
             <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option>
             <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option>
             <option value="6">Saturday</option>
           </select></div>
-          <div class="field" id="sc-runat-field" hidden><label for="sc-runat">Date and time (UTC)</label><input id="sc-runat" type="datetime-local"></div>
+          <div class="field" id="sc-runat-field" hidden><label for="sc-runat">Date and time (your time)</label><input id="sc-runat" type="datetime-local"></div>
         </div>
         <div class="form-grid">
           <div class="field"><label for="sc-target">Target</label><select id="sc-target"></select></div>
@@ -1024,8 +1025,8 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 
 function cadenceText(a) {
   if (a.kind === "once") return a.run_at ? `once, ${fmtTime(a.run_at)}` : "once";
-  if (a.kind === "weekly") return `${WEEKDAYS[a.weekday || 0]}s at ${a.time_of_day} UTC`;
-  return `daily at ${a.time_of_day} UTC`;
+  if (a.kind === "weekly") return `${WEEKDAYS[a.weekday || 0]}s at ${a.time_of_day} ${zoneName(a.timezone)}`;
+  return `daily at ${a.time_of_day} ${zoneName(a.timezone)}`;
 }
 
 function scheduleTargetText(a) {
@@ -1102,6 +1103,7 @@ function syncScheduleKind() {
   document.getElementById("sc-weekday-field").hidden = kind !== "weekly";
   document.getElementById("sc-runat-field").hidden = kind !== "once";
   document.getElementById("sc-time-field").hidden = kind === "once";
+  document.getElementById("sc-zone-field").hidden = kind === "once";
 }
 
 // The parameter inputs mirror the deploy drawer's, because a schedule is a
@@ -1233,7 +1235,8 @@ function editSchedule(id) {
   document.getElementById("sc-kind").value = a.kind || "daily";
   document.getElementById("sc-time").value = a.time_of_day || "03:00";
   if (a.weekday !== undefined && a.weekday !== null) document.getElementById("sc-weekday").value = String(a.weekday);
-  document.getElementById("sc-runat").value = a.run_at ? new Date(a.run_at).toISOString().slice(0, 16) : "";
+  document.getElementById("sc-runat").value = a.run_at ? localDateTimeValue(a.run_at) : "";
+  fillZones(document.getElementById("sc-zone"), a.kind === "once" ? localZone : a.timezone);
   keepScheduleTarget(a);
   setSchedulePlan(a.plan_id);
   setWakeChoice(document.getElementById("sc-wake"), a.wake_minutes, mayWake);
@@ -1255,6 +1258,7 @@ function resetSchedule() {
   document.getElementById("sc-kind").value = "daily";
   document.getElementById("sc-time").value = "03:00";
   document.getElementById("sc-runat").value = "";
+  fillZones(document.getElementById("sc-zone"), localZone);
   keepScheduleTarget(null);
   setSchedulePlan("");
   setWakeChoice(document.getElementById("sc-wake"), 0, mayWake);
@@ -1265,6 +1269,7 @@ function resetSchedule() {
   renderScheduleParams();
 }
 
+fillZones(document.getElementById("sc-zone"), localZone);
 document.getElementById("sc-kind").addEventListener("change", syncScheduleKind);
 document.getElementById("sc-package").addEventListener("change",()=>{const pkg=packages.find(p=>p.id===document.getElementById("sc-package").value);document.getElementById("sc-operation").value=pkg?.deploy_definition?.kind==="action"?"run":"install";document.getElementById("sc-revision").value="";renderScheduleParams();});
 document.getElementById("sc-operation").addEventListener("change",renderScheduleParams);
@@ -1299,7 +1304,8 @@ document.getElementById("sc-save").addEventListener("click", async () => {
     kind: document.getElementById("sc-kind").value,
     time_of_day: document.getElementById("sc-time").value || "03:00",
     weekday: Number(document.getElementById("sc-weekday").value),
-    run_at: runAt ? new Date(runAt + "Z").toISOString() : null, // the field is UTC, as its label says
+    timezone: document.getElementById("sc-zone").value,
+    run_at: runAt ? new Date(runAt).toISOString() : null,
     enabled: document.getElementById("sc-enabled").checked,
   };
 
@@ -1771,8 +1777,6 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 const ORDINALS = { 1: "first", 2: "second", 3: "third", 4: "fourth", 5: "last" };
 const MW_PLATFORMS = { "": "All platforms", windows: "Windows", darwin: "macOS", linux: "Linux", freebsd: "FreeBSD" };
 let windowsList = [], mwFilter = "";
-const localZone = (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || "UTC";
-const allZones = (() => { let z = []; try { z = Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : []; } catch (e) {} for (const x of [localZone, "UTC"]) if (!z.includes(x)) z.unshift(x); return z; })();
 
 // "18:30" -> "6:30 PM"
 function clock12(hhmm) {

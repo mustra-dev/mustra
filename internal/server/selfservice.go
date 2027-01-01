@@ -493,6 +493,7 @@ func (s *Server) selfServiceInstall(ctx context.Context, agentID string, req pro
 				queued := pkg.Name + " is queued and installs in the next maintenance window. " + v.Reason
 				return proto.SelfServiceReply{OK: true, RunID: job.RunID, Message: queued, Error: queued}
 			}
+			job.SentAt = time.Now().UTC()
 			return proto.SelfServiceReply{OK: true, Deploy: &job, RunID: job.RunID, Message: "Deployment queued"}
 		}
 		return proto.SelfServiceReply{Error: "endpoint unavailable"}

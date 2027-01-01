@@ -29,11 +29,13 @@ type Playbook struct {
 	StepCount    int             `json:"step_count"`
 	Enabled      bool            `json:"enabled"`
 
-	ScheduleKind string     `json:"schedule_kind"`
-	TimeOfDay    string     `json:"time_of_day"`
-	Weekday      *int       `json:"weekday,omitempty"`
-	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
-	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
+	ScheduleKind string `json:"schedule_kind"`
+	TimeOfDay    string `json:"time_of_day"`
+	Weekday      *int   `json:"weekday,omitempty"`
+	// Timezone is the IANA name of the zone TimeOfDay and Weekday are in.
+	Timezone  string     `json:"timezone"`
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
+	LastRunAt *time.Time `json:"last_run_at,omitempty"`
 	// WakeMinutes, when above zero, makes each scheduled run wake the
 	// playbook's offline targets first and start that many minutes later.
 	// WakeStartedAt is set while a run is in that wait.
@@ -77,14 +79,14 @@ type PlaybookStepResult struct {
 
 const playbookColumns = `p.id, p.name, p.description, p.os, coalesce(p.group_id,''), coalesce(g.name,''),
        p.group_deleted, p.steps, p.enabled, p.schedule_kind, p.time_of_day, p.weekday, p.next_run_at, p.last_run_at,
-       p.wake_minutes, p.wake_started_at, p.created_at, p.created_by, p.updated_at, p.updated_by`
+       p.wake_minutes, p.wake_started_at, p.created_at, p.created_by, p.updated_at, p.updated_by, p.timezone`
 
 func scanPlaybook(scan func(dest ...any) error) (Playbook, error) {
 	var p Playbook
 	var steps []byte
 	err := scan(&p.ID, &p.Name, &p.Description, &p.OS, &p.GroupID, &p.GroupName,
 		&p.GroupDeleted, &steps, &p.Enabled, &p.ScheduleKind, &p.TimeOfDay, &p.Weekday, &p.NextRunAt, &p.LastRunAt,
-		&p.WakeMinutes, &p.WakeStartedAt, &p.CreatedAt, &p.CreatedBy, &p.UpdatedAt, &p.UpdatedBy)
+		&p.WakeMinutes, &p.WakeStartedAt, &p.CreatedAt, &p.CreatedBy, &p.UpdatedAt, &p.UpdatedBy, &p.Timezone)
 	if err != nil {
 		return p, err
 	}
@@ -158,23 +160,23 @@ func (s *Store) UpsertPlaybook(ctx context.Context, p Playbook, nextRun *time.Ti
 	if len(steps) == 0 {
 		steps = []byte("[]")
 	}
-	waiting := inWakeWait("playbooks", "schedule_kind", "playbooks.time_of_day = EXCLUDED.time_of_day")
+	waiting := inWakeWait("playbooks", "schedule_kind", "playbooks.time_of_day = EXCLUDED.time_of_day AND playbooks.timezone = EXCLUDED.timezone")
 	_, err := s.pool.Exec(ctx, `
 INSERT INTO playbooks (id, name, description, os, group_id, steps, enabled,
-                       schedule_kind, time_of_day, weekday, next_run_at, created_by, updated_by, wake_minutes)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13)
+                       schedule_kind, time_of_day, weekday, next_run_at, created_by, updated_by, wake_minutes, timezone)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, description = EXCLUDED.description, os = EXCLUDED.os,
   group_id = EXCLUDED.group_id, steps = EXCLUDED.steps, enabled = EXCLUDED.enabled,
   schedule_kind = EXCLUDED.schedule_kind, time_of_day = EXCLUDED.time_of_day,
-  weekday = EXCLUDED.weekday,
+  weekday = EXCLUDED.weekday, timezone = EXCLUDED.timezone,
   next_run_at = CASE WHEN `+waiting+` THEN playbooks.next_run_at ELSE EXCLUDED.next_run_at END,
   wake_started_at = CASE WHEN `+waiting+` THEN playbooks.wake_started_at END,
   wake_minutes = EXCLUDED.wake_minutes,
   updated_at = now(), updated_by = EXCLUDED.updated_by,
   group_deleted = false`,
 		p.ID, p.Name, p.Description, p.OS, group, steps, p.Enabled,
-		p.ScheduleKind, p.TimeOfDay, p.Weekday, nextRun, p.UpdatedBy, p.WakeMinutes)
+		p.ScheduleKind, p.TimeOfDay, p.Weekday, nextRun, p.UpdatedBy, p.WakeMinutes, orUTC(p.Timezone))
 	if err != nil {
 		return fmt.Errorf("upsert playbook: %w", err)
 	}

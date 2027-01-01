@@ -598,20 +598,6 @@ document.getElementById("cve-sched-kind").addEventListener("change", (e) => {
   document.getElementById("cve-sched-field-weekday").hidden = kind !== "weekly";
 });
 
-function pad2(n) { return String(n).padStart(2, "0"); }
-function localDailyToUTC(timeStr) {
-  const [hh, mm] = timeStr.split(":").map(Number);
-  const d = new Date(); d.setHours(hh, mm, 0, 0);
-  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
-}
-function localWeeklyToUTC(weekdayLocal, timeStr) {
-  const [hh, mm] = timeStr.split(":").map(Number);
-  const d = new Date(); d.setHours(hh, mm, 0, 0);
-  const diff = (weekdayLocal - d.getDay() + 7) % 7;
-  d.setDate(d.getDate() + diff);
-  return { weekday: d.getUTCDay(), time_of_day: `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}` };
-}
-
 document.getElementById("cve-sched-create").addEventListener("click", async () => {
   if (!activeCveGroup) return;
   const kind = document.getElementById("cve-sched-kind").value;
@@ -620,12 +606,10 @@ document.getElementById("cve-sched-create").addEventListener("click", async () =
     const raw = document.getElementById("cve-sched-runat").value;
     if (!raw) { alert("pick a date and time"); return; }
     body.run_at = new Date(raw).toISOString();
-  } else if (kind === "daily") {
-    body.time_of_day = localDailyToUTC(document.getElementById("cve-sched-time").value);
-  } else if (kind === "weekly") {
-    const { weekday, time_of_day } = localWeeklyToUTC(parseInt(document.getElementById("cve-sched-weekday").value, 10), document.getElementById("cve-sched-time").value);
-    body.weekday = weekday;
-    body.time_of_day = time_of_day;
+  } else {
+    body.time_of_day = document.getElementById("cve-sched-time").value;
+    body.timezone = localZone;
+    if (kind === "weekly") body.weekday = Number(document.getElementById("cve-sched-weekday").value);
   }
   const status = document.getElementById("cve-action-status");
   const resp = await fetch("/api/patches/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

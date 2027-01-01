@@ -75,7 +75,7 @@ func (r *deployRunner) steps(ctx context.Context, p proto.DeployPackagePlan, a p
 				}
 				r.st.Done[key] = true
 				r.st.ActiveStep = ""
-				r.st.RebootAt = boot
+				r.st.RebootAt, r.st.RebootFrom = boot, markBoot(ctx)
 				// When this is the last step, the restart "validate after a
 				// restart" asks for is this one, and not another.
 				r.st.Done[p.PackageID+":reboot"] = true

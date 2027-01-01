@@ -84,6 +84,8 @@ func TestScheduleIsCheckedAgainstTheEndpointsItNames(t *testing.T) {
 	if code := run(saved); code != http.StatusOK {
 		t.Errorf("running their own: %d", code)
 	}
+	// It is sent in the background, and would count for the next ones.
+	reaches(t, "their own is sent", func() bool { return len(f.broker.counts()) == 1 })
 	// A schedule whose group was deleted is nobody's, not everybody's; one
 	// for a group outside stays out of reach.
 	for group, sent := range map[string]bool{"cgrp-gone": false, other: false} {
