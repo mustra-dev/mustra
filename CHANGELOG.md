@@ -6,7 +6,8 @@ rather than a page that can drift from it.
 
 ## 1.58.0 — 2027-01-01
 
-Server 1.58.0 and agents 1.48.0. Update the server first; older agents keep working. No manual step.
+Server 1.58.0 and agents 1.48.0. Update the server first; older agents keep working. One column is added to an
+existing table at the first start; no manual step.
 
 What behaves differently afterwards:
 - **Expiry alerts cover a self-signed certificate that a service presents,** also when it is marked as an authority, as
@@ -17,6 +18,10 @@ What behaves differently afterwards:
 - **Import your Wazuh SCA policies again.** Rules that wrap over several lines, or that are written at the same indent as
   `rules:`, were dropped, and comments became part of a value. Policies already imported keep the rules they have. After a
   new import a check that passed by mistake can fail, and where Enforce remediates it, Enforce will act on it.
+
+### Security
+- **An open remote desktop (Guacamole) ends when its user's account is deactivated or deleted,** within about 20 seconds. It
+  went on until they closed it or its time ran out. Desktops that are open during the update are not covered.
 
 ### Fixed
 - **A nightly backup that was written while the server's clock was ahead** no longer stops the later ones until that date.
