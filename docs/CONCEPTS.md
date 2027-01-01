@@ -1060,7 +1060,14 @@ with `managed equals false`. A separate purge, off by default, is the only
 thing that removes inventory, and it counts from when something was
 retired rather than from when it went quiet. The certificates of an endpoint
 retired by hand, or quiet for more than 30 days, are no longer listed,
-announced as expiring or renewed; they come back with the endpoint.
+announced as expiring or renewed; they come back with the endpoint. The same
+goes for its vulnerabilities and its risk and health scores, and a deployment
+to everybody or to a group leaves it out. Name it in a deployment of a
+published version to have the job wait for its return.
+
+Removing or purging an endpoint changes nothing on the machine. One that was
+quarantined stays isolated, and its quarantine is there to release when the
+agent registers again.
 
 **Attributes** are what an operator knows that no sensor reports: owner,
 cost centre, location, whether a machine may be rebooted during the day.
@@ -1999,8 +2006,8 @@ Four things it refuses to do:
   separating a question nobody wanted from one nobody was asked, and
   scoring it would invent an opinion somebody deliberately withheld.
 - **Flatter either half of the rate.** Only an endpoint that actually
-  *accepted* the survey joins the denominator — answers ÷ answers is always
-  100%. And the numerator counts machines, not replies: one endpoint asked
+  *accepted* the survey, or answered it after all, joins the denominator —
+  answers ÷ answers is always 100%. And the numerator counts machines, not replies: one endpoint asked
   once and answering twice is one reply's worth of coverage, not two. An
   anonymous survey records no endpoint at all, so it cannot compute that
   rate; it reports replies per machine asked and says that is what it is.
@@ -2303,7 +2310,10 @@ leaves the endpoint — and returns a CSR; the CA signs it (Mustra's private CA,
 Let's Encrypt via Cloudflare DNS-01, Cloudflare Origin CA, or your Active
 Directory enterprise CA); the agent backs up the old files, writes the new ones
 with their owner and mode, reloads, checks the port presents the new
-certificate, and restores everything if any step fails. A path that is a link
+certificate, and restores everything if any step fails. A certificate has one
+renewal at a time: a second one, by hand or from a schedule, is refused while
+it runs. A server that stopped meanwhile does not leave the certificate locked:
+it can be renewed again once the server is back. A path that is a link
 stays one, and the file behind it is changed (when root or that file's owner
 made the link; any other is replaced). With **Tailscale** the
 endpoint instead fetches a publicly trusted certificate for its own tailnet
