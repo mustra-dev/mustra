@@ -169,7 +169,9 @@ nothing to detect, and it deploys under the label *"Install Reboot
 Computer"*. That is why the kinds are separate.
 
 A software package with a **target version** is *update eligible* wherever
-a different version is installed. Typed in by hand, that version only moves
+a different version is installed. That includes a newer one, which an update
+may downgrade; the package's endpoint list says so before you deploy. Typed in
+by hand, that version only moves
 when someone edits it. **Follow latest release** names a GitHub project
 (`cloudflare/cloudflared`) instead: the server reads its latest release
 (not drafts or pre-releases) on save and every six hours, makes it the

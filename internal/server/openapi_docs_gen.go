@@ -814,6 +814,11 @@ var typeDocs = map[string]typeDoc{
 			"RefusedBecause": "RefusedBecause says why the token is refused although it is neither revoked nor expired itself: a token that made it is no longer live, or the account behind it is gone or deactivated. Absent otherwise.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.applicabilityRow": {
+		Fields: map[string]string{
+			"NewerThanTarget": "NewerThanTarget is set on an endpoint that is update_eligible because its version is newer than the package's: an update may downgrade it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.applyClientProfilesResponse": {
 		Doc: "applyClientProfilesResponse is what POST /api/clients/profiles/apply answers.",
 	},

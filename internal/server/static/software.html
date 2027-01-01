@@ -1455,6 +1455,9 @@ function readDeployParams() {
 // Remove reaches every endpoint that has the package, up to date or not.
 const removableCount = counts => (counts.installed || 0) + (counts.update_eligible || 0);
 
+// downgradeText warns about the endpoints an update may take back a version.
+const downgradeText = n => n ? `${n} of them ${n === 1 ? "has" : "have"} a newer version than the target: an update may downgrade ${n === 1 ? "it" : "them"}.` : "";
+
 // hiddenText says why an operation leaves endpoints out.
 function hiddenText(op, n) {
   return `${n} ${op === "install" ? "already there" : op === "update" ? "up to date or not installed" : "not installed"}`;
@@ -1519,6 +1522,7 @@ function renderDrawer(counts) {
       <span id="dep-eligible" class="u-c-text-muted u-fs-12"></span>
       <button class="primary u-w-auto" id="dep-go">Deploy now</button>
       <span class="scan-status" id="dep-msg"></span>
+      <div id="dep-downgrade" class="u-c-warn u-fs-12" role="status"></div>
     </div>
     ${params.length === 0 ? "" : `
     <div class="dep-params">
@@ -1578,11 +1582,14 @@ function renderDrawer(counts) {
     refreshScope();
   }
 
+  const newer = new Set(rows.filter(r => r.newer_than_target).map(r => r.agent_id));
+  const downgrades = ids => downgradeText(document.getElementById("dep-op").value === "update" ? ids.filter(id => newer.has(id)).length : 0);
   const picks = () => [...document.querySelectorAll(".dep-pick:checked")].map(c => c.value);
   function refreshScope() {
     const n = picks().length;
     document.getElementById("dep-scope").textContent =
       n === 0 ? "no endpoint selected" : `to ${n} selected endpoint(s)`;
+    document.getElementById("dep-downgrade").textContent = downgrades(picks());
   }
   document.getElementById("dep-all").addEventListener("change", e => {
     // Select-all means all the *selectable* ones. Ticking a disabled box
@@ -1603,9 +1610,9 @@ function renderDrawer(counts) {
       msg.innerHTML = `<span class="u-c-off">No endpoint is selected. Tick the ones to ${escapeHtml(op)} ${escapeHtml(drawerPackage.name)} on.</span>`;
       return;
     }
-    const warning = drawerPackage.require_explicit_targets
+    const warning = (drawerPackage.require_explicit_targets
       ? "\n\nThese endpoints will stop reporting to this console. Getting them back means installing the agent on each one by hand."
-      : "";
+      : "") + (downgrades(agents) && "\n\n" + downgrades(agents));
     if (!confirm(`${op} ${drawerPackage.name} on ${agents.length} endpoint(s)?${warning}`)) return;
     msg.textContent = "starting…";
     const resp = await fetch("/api/software/deploy", {
