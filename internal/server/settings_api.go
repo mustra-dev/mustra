@@ -459,6 +459,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if req.BackdoorUsername != nil {
 		*req.BackdoorUsername = strings.TrimSpace(*req.BackdoorUsername)
 		if name := *req.BackdoorUsername; name != "" && name != s.backdoorUsername() {
+			if store.ReservedUsername(name) {
+				http.Error(w, store.ErrNameReserved.Error(), http.StatusBadRequest)
+				return
+			}
 			// Saving takes over the row with this name: password, source and
 			// administrator rights. Only a former break-glass account, which
 			// a rename left behind deactivated before 1.56.0, may be taken back.

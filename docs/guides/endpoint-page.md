@@ -31,7 +31,7 @@ The buttons at the top depend on your permissions and on how the endpoint was en
 - **Intune sync** and **Restart via Intune** appear in the Overview when Intune manages the endpoint.
 - **Respond → Quarantine…** (**Quarantine endpoints**, `threats.quarantine`) cuts the endpoint off the network, except for mustra, DHCP, DNS and the exceptions you give, while you investigate. A banner shows its state and **Release…** ends it. See [Threat response](hunt.md).
 - **Revoke credential** (`deploy.manage`) disconnects the agent and stops it reconnecting, for a machine that is lost or compromised. It must be reinstalled with a new enrollment token to come back.
-- **Remove from inventory** deletes the endpoint and its history from the console. If the agent is still installed it reappears at its next report; revoke its credential or uninstall it first.
+- **Remove from inventory** deletes the endpoint and its history from the console. Transcripts of its Direct Connect sessions and recordings of its remote desktop sessions are kept. If the agent is still installed it reappears at its next report; revoke its credential or uninstall it first.
 
 An endpoint in inventory-and-patching mode refuses code from the server: shells, deployments of packages and custom sensors do not run there, but patches from its own package repositories do.
 
