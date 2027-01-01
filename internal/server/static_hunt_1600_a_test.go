@@ -168,3 +168,15 @@ let editing = null, savingReport = false, draft = [], reports = []; const reset 
   done([sent, afterNew, reset.length, editing.id]);
 })();`, `[1, 1, 1, "rep-2"]`)
 }
+
+// Cloning a built-in sensor filled in a form that stayed hidden.
+func TestCloningABuiltInSensorOpensTheEditor(t *testing.T) {
+	runPageScript(t, formStub+`
+let editorShown = false; const CS_OSES = [["linux"]], csEditors = { linux: { setValue() {} } }, location = {}, requestAnimationFrame = f => f();
+const csCanManage = () => true, csConfirmDiscard = () => true, csReset = () => {}, csLoadOutput = () => {}, csChanged = () => {}, csSetStatus = () => {}, csShowEditor = v => { editorShown = v; };
+const sensors = [{ kind: "users", template: { name: "Users", description: "", commands: { linux: "who" }, interval_seconds: 900, timeout_seconds: 30 } }];
+`+staticPart(t, "sensors.html", `document.getElementById("sensor-list").addEventListener("click", event => {
+  const button = event.target.closest('[data-clone-builtin]')`, "function renderCoverage")+`
+element("sensor-list").handlers.click({ target: { closest: () => ({ dataset: { cloneBuiltin: "users" } }) } });
+done([editorShown, element("cs-name").value, location.hash]);`, `[true, "Users", "custom"]`)
+}
