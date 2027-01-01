@@ -2405,5 +2405,8 @@ type JITAccountJob struct {
 	Password      string    `json:"password,omitempty"`
 	AuthorizedKey string    `json:"authorized_key,omitempty"`
 	ExpiresAt     time.Time `json:"expires_at"`
-	SessionID     string    `json:"session_id,omitempty"`
+	// SentAt is the server's time as it sends the job, by which an endpoint
+	// whose clock is off works out its own deadline (agent 1.46.0).
+	SentAt    time.Time `json:"sent_at,omitzero"`
+	SessionID string    `json:"session_id,omitempty"`
 }

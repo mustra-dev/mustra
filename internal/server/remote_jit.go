@@ -187,6 +187,7 @@ func (s *Server) createJITAccount(ctx context.Context, target store.AgentRecord,
 		creds.Password = newJITPassword()
 		job.Password = creds.Password
 	}
+	job.SentAt = time.Now().UTC() // after the key, which takes a while to make
 	res, err := s.askAgent(ctx, target.AgentID, proto.AgentCommand{Cmd: "jit_create", JIT: &job}, 45*time.Second)
 	if err != nil {
 		return creds, err
