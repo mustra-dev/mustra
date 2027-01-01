@@ -52,6 +52,7 @@ func secretWrite(ctx context.Context, job proto.SecretWriteJob) (string, error) 
 		}
 		fmt.Fprintf(&report, "Reloaded with: %s\n", job.ReloadCmd)
 	}
+	f.dropOlderBackups()
 	return report.String(), nil
 }
 

@@ -192,9 +192,12 @@ func TestInstallPs1Hardening(t *testing.T) {
 	}
 }
 
+// asRootHere is how the Linux and macOS commands start the installer.
+const asRootHere = `$(command -v sudo) env ${https_proxy:+https_proxy="$https_proxy"} ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} ${no_proxy:+no_proxy="$no_proxy"} ${NO_PROXY:+NO_PROXY="$NO_PROXY"} bash`
+
 func TestInstallCommandsQuoteTheToken(t *testing.T) {
 	c := installCommands("https://console.example.com", "mte_abc", "branch-1", false, "shsum", "pssum")
-	if c["unix_plain"] != "curl -fsSL -H 'Authorization: Bearer mte_abc' 'https://console.example.com/install.sh?site=branch-1' | sudo bash" {
+	if c["unix_plain"] != "curl -fsSL -H 'Authorization: Bearer mte_abc' 'https://console.example.com/install.sh?site=branch-1' | "+asRootHere {
 		t.Errorf("unix one-liner: %s", c["unix_plain"])
 	}
 	if !strings.Contains(c["windows_plain"], "@{Authorization='Bearer mte_abc'}") {
@@ -216,7 +219,7 @@ func TestInstallCommandsRunNothingBeforeCheckingIt(t *testing.T) {
 	c := installCommands("https://console.example.com", "mte_abc", "", true, "shsum", "pssum")
 	for _, key := range []string{"unix", "alpine"} {
 		cmd := c[key]
-		if strings.Contains(cmd, "| sudo bash") || strings.Contains(cmd, "| bash") {
+		if strings.Contains(cmd, "| $(command -v sudo)") || strings.Contains(cmd, "| bash") {
 			t.Errorf("%s pipes into a shell: %s", key, cmd)
 		}
 		if !strings.Contains(cmd, "'shsum'") || strings.Index(cmd, "'shsum'") > strings.Index(cmd, `bash "$f"`) {
@@ -248,7 +251,7 @@ func TestPinnedCommandRefusesATamperedScript(t *testing.T) {
 	served.Store(&script)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(*served.Load()) }))
 	defer ts.Close()
-	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, hex.EncodeToString(sum[:]), "x")["unix"], "sudo bash", "bash")
+	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, hex.EncodeToString(sum[:]), "x")["unix"], "$(command -v sudo)", "")
 	run := func() (string, error) {
 		out, err := exec.Command("bash", "-c", cmd).CombinedOutput()
 		return string(out), err
@@ -281,7 +284,7 @@ func TestInstallCommandExplainsARefusedToken(t *testing.T) {
 		http.Error(w, "this enrollment token is not valid", http.StatusUnauthorized)
 	}))
 	defer ts.Close()
-	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, "a", "b")["unix"], "sudo bash", "bash")
+	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, "a", "b")["unix"], "$(command -v sudo)", "")
 	out, err := exec.Command("bash", "-c", cmd).CombinedOutput()
 	if err == nil {
 		t.Error("the command succeeded without an installer")

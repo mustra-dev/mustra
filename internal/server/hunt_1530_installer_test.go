@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -280,7 +282,12 @@ func TestAddonSendsTheTokenForAnApprovedInstaller(t *testing.T) {
 			}
 		}
 		part := strings.ReplaceAll(script[start:end], "/var/lib/mustra-agent/agent-credential.json", cred)
-		out, err := exec.Command(bash, "-c", "token=mte_x no_remote_code="+tc.mode+"\n"+part+"\necho ${#auth[@]}").CombinedOutput()
+		marker := filepath.Join(t.TempDir(), "sent")
+		sum := sha256.Sum256([]byte("mte_x"))
+		if err := os.WriteFile(marker, []byte(hex.EncodeToString(sum[:])+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(bash, "-c", "token=mte_x token_marker="+marker+" no_remote_code="+tc.mode+"\n"+part+"\necho ${#auth[@]}").CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
@@ -298,8 +305,8 @@ func TestUninstallersLiftAQuarantineFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct{ script, stop, remove string }{
-		"uninstall.sh":  {renderInstallSh(t), "systemctl disable --now mustra-agent 2>", `rm -rf "$INSTALL_DIR" "$DATA_DIR"`},
-		"uninstall.ps1": {ps.String(), "sc.exe delete mustra-agent", `"C:\ProgramData\mustra-agent")) {`},
+		"uninstall.sh":  {renderInstallSh(t), "systemctl disable --now mustra-agent 2>", "\nrm -rf \"$INSTALL_DIR\""},
+		"uninstall.ps1": {ps.String(), "sc.exe delete mustra-agent", `"C:\Program Files\mustra-agent") + $data) {`},
 	} {
 		lift := strings.Index(c.script, "--release-quarantine")
 		stop, remove := strings.LastIndex(c.script, c.stop), strings.LastIndex(c.script, c.remove)

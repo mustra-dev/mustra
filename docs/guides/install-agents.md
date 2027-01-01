@@ -22,12 +22,14 @@ Put the mustra agent on Windows, macOS and Linux endpoints, one at a time or man
 
 | System | Where to run it |
 | --- | --- |
-| Linux, macOS | A terminal, as a user who can `sudo` |
+| Linux, macOS | A terminal, as a user who can `sudo`, or as root |
 | Alpine Linux | A root shell (the command adds `bash` and `curl` first) |
 | FreeBSD, OPNsense, TrueNAS CORE (amd64) | A root shell; on OPNsense, the console's shell option (8) or SSH as root. Plain FreeBSD gets `curl` from packages first |
 | Windows | PowerShell, opened with **Run as administrator** |
 
 5. The endpoint appears under **Client Status** within a minute. The token's **Uses** count goes up by one.
+
+Running an install command on an endpoint that already has the agent updates it and keeps its identity, along with flags you added to its service yourself, such as `--sbom-exclude`.
 
 Anyone holding the command can enroll machines until the token is used up or expires. Choose **Revoke** next to a token you no longer need.
 
@@ -80,16 +82,19 @@ When the server is upgraded it carries the matching agent.
 | Linux, macOS | `sudo /opt/mustra-agent/uninstall.sh` |
 | Alpine, FreeBSD, OPNsense, TrueNAS CORE | `/opt/mustra-agent/uninstall.sh`, as root |
 | Windows | **Settings → Apps → Installed apps**, find **Mustra Agent & Self Service**, choose **Uninstall**; or run `C:\Program Files\mustra-agent\uninstall.ps1` as administrator |
+| Home Assistant OS | Uninstall the mustra add-on in Home Assistant |
 
 If **Administration → Uninstall Password** is set, the uninstaller asks for it. Removing the agent does not remove the endpoint from the console; it shows as offline until you delete it.
 
 An endpoint in [network quarantine](hunt.md) is let back on the network when its agent is uninstalled, because nothing could release it afterwards. This needs agent 1.43.0; with an older one, choose **Release…** first.
 
+Files that [Reveal](reveal.md) moved to quarantine stay where they are, in `reveal-quarantine` in the agent's data folder (`/var/lib/mustra-agent`, or `C:\ProgramData\mustra-agent` on Windows), because they may be the only copies. Delete that folder yourself once you do not need them.
+
 ## If something goes wrong
 
 - **The command fails with a certificate error:** the server's agent certificate does not name the address the endpoint used. Ask the server's administrator to re-run the server setup with that address.
 - **The installer warns that the agent has not connected:** the agent runs and keeps trying, but cannot reach the server's agent address. The log lines below the warning say why.
-- **The endpoint never appears:** check that port 4222 (or the port in the command) is reachable from the endpoint, and look at the agent's log: `journalctl -u mustra-agent` on Linux, `/var/log/mustra-agent.log` on macOS, `C:\ProgramData\mustra-agent\agent.log` on Windows.
+- **The endpoint never appears:** check that port 4222 (or the port in the command) is reachable from the endpoint, and look at the agent's log: `journalctl -u mustra-agent` on Linux, `/var/log/mustra-agent.log` on macOS, Alpine and FreeBSD (what came before is in `mustra-agent.log.1` beside it), `C:\ProgramData\mustra-agent\agent.log` on Windows.
 - **"token is not valid", or error 401 from the install command:** it has expired, been revoked or used up. Create another.
 - **Two machines share one endpoint in the console:** one was cloned from a disk that already had the agent. mustra notices within a few minutes of both running, and warns under notifications. Leave the agent out of templates and images. On the copy, run `sudo /opt/mustra-agent/uninstall.sh` (Windows: uninstall it), then the install command.
 

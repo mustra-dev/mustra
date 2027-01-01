@@ -228,6 +228,9 @@ func installMaterial(ctx context.Context, job proto.CertJob, keyPEM []byte, cert
 		}
 		fmt.Fprintf(&report, "Verified: port %d presents the new certificate.\n", job.VerifyPort)
 	}
+	for _, f := range done {
+		f.dropOlderBackups()
+	}
 	return report.String() + "fingerprint " + fingerprint, nil
 }
 

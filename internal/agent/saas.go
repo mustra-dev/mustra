@@ -365,6 +365,14 @@ func (a *Agent) unregisterSaaSHost() error {
 	return unregisterNativeHost(exe)
 }
 
+// UnregisterBrowserHost takes the SaaS monitoring host out of the browsers, for
+// the uninstaller: the registration is outside the agent's own directories.
+func UnregisterBrowserHost() {
+	if exe, err := os.Executable(); err == nil {
+		_ = unregisterNativeHost(exe)
+	}
+}
+
 // nativeHostName is the host's name in every browser's registry of hosts.
 const nativeHostName = "dev.mustra.saas_monitor"
 

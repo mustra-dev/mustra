@@ -21,7 +21,7 @@ Set **Alerts** to be told 60, 30, 14, 7 and 1 days before expiry, through any in
 4. **Renewal**: how many days before expiry to renew (never before a third of the certificate's life has passed, so a 90-day certificate is renewed after 30 days at the earliest), whether each renewal needs approval, a command to reload the service (for example `systemctl reload nginx`) and a port to check afterwards.
 5. Choose **Create and install now**, or **Save without installing**.
 
-On renewal, the endpoint creates the new key itself (it never leaves the machine), the CA signs it, and the endpoint backs up the old files, writes the new ones, reloads the service and checks the port. If anything fails, it puts the old certificate back.
+On renewal, the endpoint creates the new key itself (it never leaves the machine), the CA signs it, and the endpoint backs up the old files, writes the new ones, reloads the service and checks the port. If anything fails, it puts the old certificate back. The copy of the old files stays beside them, and the next renewal replaces it: only the newest copy is kept (agent 1.50.0).
 
 ## Use the private CA
 

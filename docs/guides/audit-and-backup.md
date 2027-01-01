@@ -36,12 +36,12 @@ A backup is a full copy of the server's database: endpoints, packages, policies,
 
 Backups can carry `deploy/.env`, `deploy/version.env`, the NATS certificates and the Cloudflare Tunnel credentials, encrypted with [age](https://age-encryption.org) to a key only you hold. The server never has the private key, so a stolen backup does not give these away.
 
-1. On a machine other than the server, make a key: `age-keygen -o mustra-backup.key`. It prints the public key, `age1…`. Keep `mustra-backup.key` somewhere safe and offline: without it, the configuration in your backups cannot be read.
-2. On the server, add the public key to `deploy/.env`: `MUSTRA_BACKUP_CONFIG_RECIPIENT=age1…`. Several keys, separated by commas, each open it.
+1. On a machine other than the server, make a key: `age-keygen -o mustra-backup.key`. It prints the public key, `age1…` (a newer `age-keygen` prints a much longer one, `age1pq1…`). Keep `mustra-backup.key` somewhere safe and offline: without it, the configuration in your backups cannot be read.
+2. On the server, add the public key to `deploy/.env`: `MUSTRA_BACKUP_CONFIG_RECIPIENT=age1…`. Several keys, separated by commas, each open it; they must all be of the same kind.
 3. Restart the stack (`docker compose up -d`). The snapshot is taken each time it starts, so restart after changing any of those files.
 4. **Backup** now says the configuration is included, with the key it is encrypted to. Every backup from then on carries `config.tar.age`.
 
-To restore onto a new host: take `config.tar.age` out of the backup, run `age -d -i mustra-backup.key config.tar.age | tar -xz -C deploy/`, start the stack, then restore the backup on **Backup → Restore**.
+To restore onto a new host: take `config.tar.age` out of the backup, run `age -d -i mustra-backup.key config.tar.age | tar -xz -C deploy/`, start the stack, then restore the backup on **Backup → Restore**. Agents keep calling the address they were installed with, so give the new host the old one's address or name. They reconnect by themselves, as the same endpoints.
 
 ## Restore
 
