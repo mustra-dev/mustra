@@ -296,3 +296,42 @@ func TestPanelHistoryIsOfWhatThePanelCounts(t *testing.T) {
 		record()
 	}
 }
+
+// Comply leaves a check under an exception out; the ticket's page called it
+// failing.
+func TestTriageContextLeavesOutExceptedChecks(t *testing.T) {
+	s, st := saveRouteServer(t)
+	ctx := context.Background()
+	agent, policy := idgen.New("agt-tc-"), idgen.New("pol-tc-")
+	if err := st.RecordFacts(ctx, proto.Facts{AgentID: agent, Hostname: "tc", OS: "linux", Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteAgent(context.Background(), agent) })
+	if err := st.UpsertCompliancePolicy(ctx, store.CompliancePolicy{ID: policy, Name: "Bench", OS: "linux", Checks: json.RawMessage("[]")}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteCompliancePolicy(context.Background(), policy) })
+	title := "Accepted " + policy
+	if err := st.ReplaceComplianceResults(ctx, agent, policy, []store.ComplianceResult{
+		{AgentID: agent, PolicyID: policy, CheckID: "1", Title: title, Severity: "high", State: "fail"},
+		{AgentID: agent, PolicyID: policy, CheckID: "2", Title: "Real", Severity: "low", State: "fail"},
+		{AgentID: agent, PolicyID: policy, CheckID: "3", Title: "Fine", Severity: "low", State: "pass"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := st.CreateComplianceException(ctx, store.ComplianceException{ID: idgen.New("cex-"), Title: title, Reason: "accepted", CreatedBy: "tester"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = st.DeleteComplianceException(context.Background(), e.ID) })
+	got, err := s.endpointCompliance(ctx, agent, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []store.StateCount{{State: "excepted", Count: 1}, {State: "fail", Count: 1}, {State: "pass", Count: 1}}; !slices.Equal(got.Counts, want) {
+		t.Errorf("counts %+v, want %+v", got.Counts, want)
+	}
+	if len(got.Failing) != 1 || got.Failing[0].Title != "Real" || got.Failing[0].Policy != "Bench" {
+		t.Errorf("failing %+v", got.Failing)
+	}
+}
