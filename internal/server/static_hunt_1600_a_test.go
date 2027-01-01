@@ -138,3 +138,16 @@ let editing = { id: "" }, savingRule = null; const showToast = () => {}, loadRul
   done([calls.map(c => c[2].id), second, afterNew, editing.id, saved.id, element("rule-editor-status").textContent]);
 })();`, `[["", "r1"], null, "r1", "r2", "r1", ""]`)
 }
+
+// Results of the search before must not show under the new one, nor stop it
+// from being followed.
+func TestQuickSearchShowsItsOwnResults(t *testing.T) {
+	runPageScript(t, formStub+`
+let quickRule = "q1", quickTimer = 7, quickHash = false, canCollect = false; const foundOf = n => n + " found", stopped = [], clearInterval = t => stopped.push(t);
+`+staticPart(t, "reveal.html", "async function pollQuick", "// ---- scans")+`
+(async () => {
+  const old = pollQuick(); quickRule = "q2"; quickTimer = 8;
+  waiting[0](answer(200, { scans: [{ finished_at: "x" }] })); waiting[1](answer(200, { matches: [{ agent_id: "a", path: "/old", count: 1 }], total: 1 })); await old;
+  done([element("qs-body").innerHTML, stopped, quickTimer]);
+})();`, `["", [], 8]`)
+}

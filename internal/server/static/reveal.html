@@ -618,7 +618,7 @@ document.getElementById("qs-kind").addEventListener("change", e => {
   document.getElementById("qs-query").placeholder = hash ? "64 hexadecimal digits" : "an account number, a project codename, a hostname…";
 });
 document.getElementById("qs-max").addEventListener("change", e => { document.getElementById("qs-max-note").hidden = e.target.value === "8"; });
-document.getElementById("qs-go").addEventListener("click", async () => {
+onClickOnce(document.getElementById("qs-go"), async () => {
   const st = document.getElementById("search-status");
   const kind = document.getElementById("qs-kind").value;
   const body = { query: document.getElementById("qs-query").value, regex: kind === "regex", hash: kind === "hash",
@@ -642,10 +642,12 @@ document.getElementById("qs-go").addEventListener("click", async () => {
   pollQuick();
 });
 async function pollQuick() {
-  if (!quickRule) return;
-  const [sr, rr] = await Promise.all([fetch(`/api/reveal/scans?rule=${encodeURIComponent(quickRule)}`), fetch(`/api/reveal/results?rule=${encodeURIComponent(quickRule)}`)]);
+  const rule = quickRule;
+  if (!rule) return;
+  const [sr, rr] = await Promise.all([fetch(`/api/reveal/scans?rule=${encodeURIComponent(rule)}`), fetch(`/api/reveal/results?rule=${encodeURIComponent(rule)}`)]);
   if (!sr.ok || !rr.ok) return;
   const scans = (await sr.json()).scans || [], found = await rr.json(), rows = found.matches || [];
+  if (rule !== quickRule) return; // a new search was started meanwhile
   const done = scans.filter(s => s.finished_at).length, failed = scans.filter(s => s.error).length;
   document.getElementById("qs-progress").innerHTML = `${escapeHtml(done)} of ${escapeHtml(scans.length)} endpoint(s) reported${failed ? `, ${escapeHtml(failed)} could not run it` : ""} · ${escapeHtml(foundOf(rows.length, rows.length, found.total || 0))}`;
   document.getElementById("qs-body").innerHTML = rows.length === 0 ? `<tr><td class="empty" colspan="5">${done === scans.length && scans.length ? "nothing matched" : "waiting for endpoints…"}</td></tr>`
