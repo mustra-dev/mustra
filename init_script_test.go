@@ -1,6 +1,8 @@
 package mustra
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"os"
 	"os/exec"
@@ -237,5 +239,70 @@ func TestGenCertsKeepsACAWithoutItsKey(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(ca); string(got) != "the CA" {
 		t.Error("the CA was replaced")
+	}
+}
+
+// Issuing the broker another certificate named only the new address and the
+// one in .env. Every other one it named, such as the address the console gives
+// out since it was changed there, was gone, and the agents using it were cut
+// off.
+func TestGenCertsAddsAnAddressAndKeepsTheOthers(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not available")
+	}
+	script, err := os.ReadFile("deploy/nats/gen-certs.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gen-certs.sh"), script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gen := func(ok bool, args ...string) string {
+		t.Helper()
+		out, err := exec.Command(bash, append([]string{filepath.Join(dir, "gen-certs.sh")}, args...)...).CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("gen-certs.sh %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	names := func() *x509.Certificate {
+		t.Helper()
+		pair, err := tls.LoadX509KeyPair(filepath.Join(dir, "certs/server.crt"), filepath.Join(dir, "certs/server.key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots := x509.NewCertPool()
+		ca, _ := os.ReadFile(filepath.Join(dir, "certs/ca.crt"))
+		roots.AppendCertsFromPEM(ca)
+		if _, err := pair.Leaf.Verify(x509.VerifyOptions{Roots: roots}); err != nil {
+			t.Fatal(err)
+		}
+		return pair.Leaf
+	}
+	gen(false, "--add", "192.0.2.9") // nothing to add to yet
+	gen(true, "192.0.2.5", "mustra.example.com", "2001:db8::5")
+	ca, _ := os.ReadFile(filepath.Join(dir, "certs/ca.crt"))
+	gen(true, "--add", "192.0.2.9", "agents.example.com")
+	leaf := names()
+	for _, name := range []string{"nats", "localhost", "127.0.0.1", "192.0.2.5", "mustra.example.com", "2001:db8::5", "192.0.2.9", "agents.example.com"} {
+		if err := leaf.VerifyHostname(name); err != nil {
+			t.Error(err)
+		}
+	}
+	if out := gen(true, "--add", "192.0.2.9", "2001:DB8::5"); !strings.Contains(out, "already") || !names().Equal(leaf) {
+		t.Errorf("a name that is there already changed the certificate:\n%s", out)
+	}
+	gen(false, "--add")
+	if err := os.Remove(filepath.Join(dir, "certs/ca.key")); err != nil {
+		t.Fatal(err)
+	}
+	gen(false, "--add", "192.0.2.10")
+	if now, _ := os.ReadFile(filepath.Join(dir, "certs/ca.crt")); string(now) != string(ca) || !names().Equal(leaf) {
+		t.Error("a refused change touched the certificates")
 	}
 }

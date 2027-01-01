@@ -424,14 +424,14 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 		}
 		if e == nil && plan != nil {
 			if _, e = s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
-				Operation: act.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: act.OverrideWindows},
+				Operation: act.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: act.OverrideWindows, NotifyMessageID: act.NotifyMessageID},
 				*plan, scheduleRolloutRow(pctx, act), ids, nil, nil); e != nil {
 				if ce := s.store.CancelHeldDeployJobs(ctx, runID, "The rollout could not be started"); ce != nil {
 					s.logger.Warn("cancel held jobs failed", "run_id", runID, "error", ce)
 				}
 			}
 		}
-		if e == nil && act.NotifyMessageID != "" {
+		if e == nil && plan == nil {
 			s.sendDeployNotice(ctx, act.NotifyMessageID, ids, who, act.Name)
 		}
 		return runID, len(jobs), e
@@ -453,12 +453,11 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	}
 	if plan != nil {
 		if _, err := s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
-			Operation: act.Operation, RequestedBy: who, OverrideWindows: act.OverrideWindows, ExpireSeconds: expiry},
+			Operation: act.Operation, RequestedBy: who, OverrideWindows: act.OverrideWindows, ExpireSeconds: expiry, NotifyMessageID: act.NotifyMessageID},
 			*plan, scheduleRolloutRow(pctx, act), ids, &template, act.Parameters); err != nil {
 			s.dropUnstartedRun(ctx, runID, pkg.Name, who, err)
 			return "", 0, err
 		}
-		s.sendDeployNotice(ctx, act.NotifyMessageID, ids, who, act.Name)
 		return runID, len(targets), nil
 	}
 	s.sendDeployNotice(ctx, act.NotifyMessageID, ids, who, act.Name)

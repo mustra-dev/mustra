@@ -34,13 +34,13 @@ func TestTableSort(t *testing.T) {
 	} {
 		in, _ := json.Marshal(strings.Split(c.in, "|"))
 		script := `const cells = ` + string(in) + `;
-const order = [], state = { sortCol: 0, sortDir: 1 };
-const table = { tBodies: [{ appendChild: r => order.push(r.cells[0].textContent) }] };
-const cellsOf = row => row.cells;
-const dataRows = () => cells.map(textContent => ({ cells: [{ textContent, dataset: {} }] }));
+const state = { sortCol: 0, sortDir: 1 };
+let rows = cells.map(textContent => ({ cells: [{ textContent, dataset: {} }] }));
+const table = { tBodies: [{ appendChild: r => { rows = rows.filter(x => x !== r).concat(r); } }] };
+const cellsOf = row => row.cells, dataRows = () => [...rows], look = () => rows.map(r => r.cells[0].textContent).join("|");
 ` + src[from:to] + `
-applySort(); const up = order.splice(0); state.sortDir = -1; applySort();
-console.log(JSON.stringify([up.join("|"), order.join("|")]));`
+applySort(); const up = look(); state.sortDir = -1; applySort();
+console.log(JSON.stringify([up, look()]));`
 		raw, err := exec.Command(node, "-e", script).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v\n%s", err, raw)

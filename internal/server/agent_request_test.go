@@ -243,11 +243,15 @@ func TestAnUndeliveredNoticeSaysWhatHappened(t *testing.T) {
 	f := newMCPFixture(t)
 	for want, fault := range map[string]error{"may still have received": context.DeadlineExceeded, "nothing was started": nats.ErrNoResponders} {
 		f.s.agentRequest = func(context.Context, string, []byte) ([]byte, error) { return nil, fault }
+		status := "failed"
+		if errors.Is(fault, context.DeadlineExceeded) {
+			status = "no_response"
+		}
 		run := idgen.New("run-")
 		f.s.live.setAgent(time.Nanosecond, time.Nanosecond, "")
 		f.s.deliverEUN(f.ctx, store.EUNMessage{Kind: "info", Title: "t"}, []store.AgentRecord{{AgentID: f.agent}}, run, "t")
 		acts, err := f.st.ActionsForRun(f.ctx, run)
-		if err != nil || len(acts) != 1 || acts[0].Status != "failed" || !strings.Contains(acts[0].Detail, want) {
+		if err != nil || len(acts) != 1 || acts[0].Status != status || !strings.Contains(acts[0].Detail, want) {
 			t.Errorf("%v: %+v %v, want %q", fault, acts, err, want)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mustra-dev/mustra/internal/groups"
 )
@@ -179,4 +180,45 @@ WHERE $1 = ANY(group_ids)`, id); err != nil {
 		return 0, 0, fmt.Errorf("delete computer group: %w", err)
 	}
 	return policies, playbooks, tx.Commit(ctx)
+}
+
+// keepGroupMembers rewrites the rules of groups saved before 1.53.0, once, so
+// that they keep matching the same endpoints (groups.KeepMembers).
+func keepGroupMembers(ctx context.Context, pool *pgxpool.Pool) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO settings (key, value, updated_by) VALUES ('migration.has_value_rules', 'done', 'schema') ON CONFLICT (key) DO NOTHING`)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id, rules FROM computer_groups WHERE rules::text LIKE '%exists%' FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		type row struct {
+			ID    string
+			Rules []byte
+		}
+		saved, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+		if err != nil {
+			return err
+		}
+		for _, g := range saved {
+			var rules []groups.Rule
+			if json.Unmarshal(g.Rules, &rules) != nil {
+				continue // it matches nothing, before and after
+			}
+			kept, changed := groups.KeepMembers(rules)
+			if !changed {
+				continue
+			}
+			raw, err := json.Marshal(kept)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE computer_groups SET rules = $2 WHERE id = $1`, g.ID, raw); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mustra-dev/mustra/internal/updatesig"
 )
 
 // The installer (internal/server/deploy.go) applies the same requirement,
@@ -53,5 +56,40 @@ func TestSignedBuildUpdates(t *testing.T) {
 	}
 	if !bytes.Equal(got, body) {
 		t.Fatal("the staged update differs from the signed build")
+	}
+}
+
+// A deployment whose signing key was replaced: running an install command from
+// it again is how an administrator gives the endpoint the new key, and the key
+// pinned at enrolment kept winning, so every update was refused for good.
+func TestAReinstallBringsTheNewUpdateKey(t *testing.T) {
+	newKey := func() ed25519.PublicKey {
+		t.Helper()
+		pub, _, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pub
+	}
+	enrolled, reinstalled := newKey(), newKey()
+	dir := t.TempDir()
+	a := &Agent{cfg: Config{DataDir: filepath.Join(dir, "mustra-agent.db")}, logger: slog.New(slog.DiscardHandler),
+		cred: &agentCredential{UpdateSigningKey: updatesig.EncodePublicKey(enrolled)}}
+	if got := a.updateKey(); !got.Equal(enrolled) {
+		t.Error("without an installer's key the enrolled one is not used")
+	}
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, updateKeyFile), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(updatesig.EncodePublicKey(reinstalled) + "\n")
+	if got := a.updateKey(); !got.Equal(reinstalled) {
+		t.Error("the key of the last install command is not used")
+	}
+	write("not a key")
+	if got := a.updateKey(); !got.Equal(enrolled) {
+		t.Error("an unusable file replaced the enrolled key")
 	}
 }

@@ -64,7 +64,8 @@ When the server is upgraded it carries the matching agent.
 
 1. **Client Management → Overview** lists **Endpoints behind the current version**.
 2. Choose **Update agent** next to one endpoint to try it first, then **Update all online**. An endpoint that is installing patches or software refuses until it is done.
-3. An update that fails to start is rolled back on the endpoint automatically: the agent keeps a last-known-good copy and a scheduled job restores it.
+3. Running an install command on an endpoint that already has the agent updates it too. It keeps its identity, and its site unless the token names another.
+4. An update that fails to start is rolled back on the endpoint automatically: the agent keeps a last-known-good copy and a scheduled job restores it.
 
 ## Watch health
 
@@ -81,6 +82,8 @@ When the server is upgraded it carries the matching agent.
 | Windows | **Settings → Apps → Installed apps**, find **Mustra Agent & Self Service**, choose **Uninstall**; or run `C:\Program Files\mustra-agent\uninstall.ps1` as administrator |
 
 If **Administration → Uninstall Password** is set, the uninstaller asks for it. Removing the agent does not remove the endpoint from the console; it shows as offline until you delete it.
+
+An endpoint in [network quarantine](hunt.md) is let back on the network when its agent is uninstalled, because nothing could release it afterwards. This needs agent 1.43.0; with an older one, choose **Release…** first.
 
 ## If something goes wrong
 
@@ -100,7 +103,7 @@ These endpoints still report inventory, vulnerabilities and compliance, and take
 - **It can't be turned off from the console.** It's a file beside the agent, `no-remote-code`, that only an administrator on the endpoint can change. To leave the mode, delete that file and restart the agent.
 - **Updating the agent:** run a new install command on the machine. It keeps the mode.
 - **Network Scan & Push:** tick **Inventory and patching only** beside the scan. It applies to every host you push to while it's ticked.
-- **Home Assistant add-on:** use the verified install command, not the plain one. The add-on then runs only that installer, by hash. If the add-on is rebuilt or updated, run a new install command. Its **no_remote_code** option is the switch here, and only a Home Assistant administrator can change it.
+- **Home Assistant add-on:** use the verified install command, not the plain one. The add-on then runs only that installer, by hash. If the add-on is rebuilt or updated, run a new install command with **Inventory and patching only** ticked; an ordinary one is refused while the mode is on. Its **no_remote_code** option is the switch here, and only a Home Assistant administrator can change it.
 
 ## How install commands protect you
 

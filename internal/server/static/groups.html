@@ -47,6 +47,7 @@
           <tbody id="groups-body"><tr><td class="empty" colspan="6">loading…</td></tr></tbody>
         </table>
       </div>
+      <p class="hint" id="groups-unread" role="status"></p>
     </div>
 
     <div class="panel" id="builder" hidden>
@@ -85,6 +86,7 @@
           <span class="scan-status" id="preview-note">rules are matched as you edit them</span>
         </div>
         <div class="preview-count" id="preview-count">— <span class="of"></span></div>
+        <p class="hint" id="preview-unread" role="status"></p>
         <div class="table-scroll table-scroll-y u-maxh-260 u-mt-10">
           <table>
             <thead><tr><th>Hostname</th><th>OS</th><th>Platform</th><th>Site</th><th>Status</th></tr></thead>
@@ -106,6 +108,7 @@
 <script>
 let fields = [];
 let allGroups = [];
+let unread = [];
 let fleet = [];
 let canManage = false;
 let editingID = null;
@@ -152,12 +155,22 @@ async function loadGroups() {
   const data = await resp.json();
   fields = data.fields || [];
   allGroups = data.groups || [];
+  unread = data.unread || [];
   renderGroups();
   if (document.querySelectorAll(".rule-row").length === 0) addRule();
 }
 
+// unreadNote names the endpoints whose data could not be read: rules on it
+// leave them out, which looks just like not matching.
+function unreadNote(list) {
+  if (!list.length) return "";
+  const named = list.slice(0, 5).map(u => `${u.hostname || u.agent_id} (${u.sensors.join(", ")})`).join("; ");
+  return `Rules on sensor data leave out ${list.length === 1 ? "one endpoint" : `${list.length} endpoints`} whose last report could not be read: ${named}${list.length > 5 ? `; and ${list.length - 5} more` : ""}. The next report replaces it.`;
+}
+
 function renderGroups() {
   const body = document.getElementById("groups-body");
+  document.getElementById("groups-unread").textContent = unreadNote(unread);
   document.getElementById("groups-status").textContent =
     allGroups.length === 0 ? "" : `${allGroups.length} group(s)`;
   if (allGroups.length === 0) {
@@ -293,7 +306,11 @@ function schedulePreview() {
   previewTimer = setTimeout(runPreview, 250);
 }
 
+// The rules can change while the server reads the fleet for a preview; only
+// the answer to the latest ones is shown.
+let previewTurn = 0;
 async function runPreview() {
+  const turn = ++previewTurn;
   if (document.getElementById("g-kind").value === "static") {
     const chosen = [...document.getElementById("g-members").selectedOptions];
     document.getElementById("preview-count").innerHTML =
@@ -312,6 +329,7 @@ async function runPreview() {
   const rules = currentRules();
   const countEl = document.getElementById("preview-count");
   const body = document.getElementById("preview-body");
+  document.getElementById("preview-unread").textContent = "";
   if (rules.length === 0) {
     countEl.innerHTML = `— <span class="of"></span>`;
     body.innerHTML = '<tr><td class="empty" colspan="5">add a rule to see what it matches</td></tr>';
@@ -322,12 +340,14 @@ async function runPreview() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ match_mode: document.getElementById("g-match").value, rules }),
     });
+    const data = resp.ok ? await resp.json() : await resp.text();
+    if (turn !== previewTurn) return;
     if (!resp.ok) {
-      countEl.innerHTML = `<span class="u-c-off u-fs-13">${escapeHtml(await resp.text())}</span>`;
+      countEl.innerHTML = `<span class="u-c-off u-fs-13">${escapeHtml(data)}</span>`;
       return;
     }
-    const data = await resp.json();
     countEl.innerHTML = `${escapeHtml(data.matched)} <span class="of">of ${escapeHtml(data.total)} device(s) match</span>`;
+    document.getElementById("preview-unread").textContent = unreadNote(data.unread || []);
     body.innerHTML = (data.members || []).length === 0
       ? '<tr><td class="empty" colspan="5">nothing matches these rules</td></tr>'
       : data.members.map(a => `
@@ -338,6 +358,7 @@ async function runPreview() {
             <td><span class="badge-pill ${a.online ? "online" : "offline"}">${a.online ? "online" : "offline"}</span></td>
           </tr>`).join("");
   } catch (e) {
+    if (turn !== previewTurn) return;
     countEl.innerHTML = `<span class="u-c-off u-fs-13">preview failed: ${escapeHtml(e.message)}</span>`;
   }
 }

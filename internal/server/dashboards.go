@@ -1,15 +1,18 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -331,6 +334,43 @@ func recountedPanels(old, now []dashboardPanel) []string {
 	return out
 }
 
+// asksSomethingElse reports whether a saved question was changed in more than
+// its name and description.
+func asksSomethingElse(old, now store.SavedQuestion) bool {
+	rules := func(q store.SavedQuestion) (out []groups.Rule) {
+		_ = json.Unmarshal(q.Where, &out)
+		return out
+	}
+	return old.MatchAll != now.MatchAll || old.RecordSensor != now.RecordSensor ||
+		!slices.Equal(old.Get, now.Get) || !slices.Equal(rules(old), rules(now))
+}
+
+// forgetQuestionSamples drops the history of every panel that shows a saved
+// question, whoever's dashboard it is on: what was sampled answers the
+// question as it was (see recountedPanels).
+func (s *Server) forgetQuestionSamples(ctx context.Context, questionID string) {
+	all, err := s.store.ListDashboards(ctx)
+	if err != nil {
+		s.logger.Warn("dashboard: the history of an edited query's panels stays", "question", questionID, "error", err)
+		return
+	}
+	for _, d := range all {
+		panels, _ := decodePanels(d.Panels)
+		var ids []string
+		for _, p := range panels {
+			if p.SavedQuestionID == questionID {
+				ids = append(ids, p.ID)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		if err := s.store.DeletePanelSamples(ctx, d.ID, ids); err != nil {
+			s.logger.Warn("dashboard: the history of an edited query's panels stays", "dashboard", d.Name, "error", err)
+		}
+	}
+}
+
 // foldSeries keeps the first max-1 slices and folds the rest into
 // "Other": a categorical palette has eight slots, and a ninth hue is never
 // generated.
@@ -530,9 +570,25 @@ func describeThreshold(t panelThreshold) string {
 		return what + " is not zero"
 	}
 	if t.Percent {
-		return fmt.Sprintf("%s %s %.0f%%", what, ops[t.Op], t.Value)
+		return fmt.Sprintf("%s %s %s%%", what, ops[t.Op], exactNumber(t.Value))
 	}
-	return fmt.Sprintf("%s %s %.0f", what, ops[t.Op], t.Value)
+	return fmt.Sprintf("%s %s %s", what, ops[t.Op], exactNumber(t.Value))
+}
+
+// exactNumber is a number as somebody typed it: 99.5 and not 100.
+func exactNumber(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// measuredNumber is v with at most one decimal, or as many as it takes not
+// to read as the threshold it is on one side of: 99.97 is "below 100", and
+// "is 100%; alert when share < 100%" is no explanation.
+func measuredNumber(v, threshold float64) string {
+	for decimals := 1; decimals <= 6; decimals++ {
+		scale := math.Pow10(decimals)
+		if r := math.Round(v*scale) / scale; cmp.Compare(r, threshold) == cmp.Compare(v, threshold) {
+			return exactNumber(r)
+		}
+	}
+	return exactNumber(v)
 }
 
 // --- sampling -------------------------------------------------------------
@@ -689,7 +745,11 @@ func (s *Server) guideAlerts(ctx context.Context) ([]guideItem, error) {
 		if cond.Percent {
 			unit = "%"
 		}
-		detail := fmt.Sprintf("%s on %q is %.0f%s; alert when %s.", panel.Title, db.Name, v, unit, describeThreshold(cond))
+		limit := cond.Value
+		if cond.Op == "zero" || cond.Op == "nonzero" {
+			limit = 0
+		}
+		detail := fmt.Sprintf("%s on %q is %s%s; alert when %s.", panel.Title, db.Name, measuredNumber(v, limit), unit, describeThreshold(cond))
 		state := "ok"
 		if holds {
 			state = "triggered"

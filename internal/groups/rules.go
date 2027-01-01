@@ -40,6 +40,9 @@ type Device struct {
 	Sensors           map[string][]map[string]any
 	SensorStatus      map[string]map[string]string
 	HistoricalSensors map[string][]map[string]any
+	// Unread are the sensors whose stored snapshot could not be read. Rules
+	// on them match nothing, as for an endpoint that never reported them.
+	Unread []string
 	// Groups are the names of the computer groups the device is in, set for
 	// a question that asks about them.
 	Groups []string
@@ -537,19 +540,14 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 		return compareNumeric(float64(len(rows)), r.Op, r.Value)
 	}
 
+	// "Has a value" is about the field and not the sensor: an application
+	// without a publisher has no publisher. Of an endpoint that never
+	// reported the sensor, neither is known.
 	if r.Op == OpExists {
-		if strings.HasPrefix(sensor, "custom_") {
-			for _, row := range rows {
-				if row[key] != nil {
-					return true
-				}
-			}
-			return false
-		}
-		return reported && len(rows) > 0
+		return reported && hasValue(rows, key)
 	}
 	if r.Op == OpNotExists {
-		return reported && len(rows) == 0
+		return reported && !hasValue(rows, key)
 	}
 	if !reported {
 		return false
@@ -583,6 +581,23 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 		return false
 	}
 	return anyOrNone(values, r)
+}
+
+// hasValue reports whether any row says something for key. An empty text or
+// list says nothing; zero and false do.
+func hasValue(rows []map[string]any, key string) bool {
+	return slices.ContainsFunc(rows, func(row map[string]any) bool {
+		switch v := row[key].(type) {
+		case nil:
+			return false
+		case string:
+			return v != ""
+		case []any:
+			return len(v) > 0
+		default:
+			return true
+		}
+	})
 }
 
 // anyOrNone applies a positive operator as "any value matches" and a

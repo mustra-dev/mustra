@@ -557,7 +557,7 @@ async function loadEvents() {
       <div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(t.value)}</div></div>`).join("");
 
   document.getElementById("ev-status").textContent =
-    `${events.length} shown · kept ${d.retention_days || 14} days`;
+    `${events.length < 300 ? "" : "the newest "}${events.length} shown · kept ${d.retention_days || 14} days`;
 
   document.getElementById("ev-body").innerHTML = events.length === 0
     ? `<tr><td class="empty" colspan="5">nothing yet — real-time events need agent 0.30.0 or newer, and only the watched set is reported</td></tr>`

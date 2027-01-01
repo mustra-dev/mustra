@@ -283,7 +283,7 @@ function mountDeploymentDashboard(root, opts) {
 
   function renderTable() {
     const { inTab, shown } = shownRows();
-    $("[data-dl-count]").innerHTML = `<strong>${escapeHtml(shown.length.toLocaleString())}</strong> of <strong>${escapeHtml(inTab.length.toLocaleString())}</strong> Items`;
+    $("[data-dl-count]").innerHTML = `<strong>${escapeHtml(shown.length.toLocaleString())}</strong> of <strong>${escapeHtml(inTab.length.toLocaleString())}</strong> Items${list.cut && tab !== "active" ? ` <span class="dl-muted">${escapeHtml(list.cut)}</span>` : ""}`;
     $("[data-dl-thead]").innerHTML = COLUMNS.map(c => {
       const on = view.sort.key === c.key;
       return `<th${on ? ` aria-sort="${view.sort.dir > 0 ? "ascending" : "descending"}"` : ""}><button type="button" class="dl-sort" data-dl-sort="${escapeHtml(c.key)}"${on ? ` data-dir="${view.sort.dir > 0 ? "asc" : "desc"}"` : ""}>${escapeHtml(c.label)}</button></th>`;
@@ -742,8 +742,10 @@ function runDeploymentFromAPI(d, fallbackTitle) {
 async function loadRunDeployments(filter, fallbackTitle) {
   const resp = await fetch("/api/patches/deployments");
   if (!resp.ok) throw new Error(await resp.text());
-  const all = (await resp.json()).deployments || [];
-  return all.filter(filter || (() => true)).map(d => runDeploymentFromAPI(d, fallbackTitle));
+  const data = await resp.json(), all = data.deployments || [];
+  const out = all.filter(filter || (() => true)).map(d => runDeploymentFromAPI(d, fallbackTitle));
+  out.cut = (data.total || 0) > all.length ? `from the newest ${all.length.toLocaleString()} of ${data.total.toLocaleString()} deployments of every kind` : "";
+  return out;
 }
 
 async function loadRunDeploymentDetail(id, fallbackTitle) {

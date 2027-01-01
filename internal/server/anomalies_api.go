@@ -79,11 +79,15 @@ type listAnomaliesResponse struct {
 	// metric; Learning how many of those have none ready yet.
 	Tracked  int `json:"tracked"`
 	Learning int `json:"learning"`
-	// Suppressed is how many anomalies a suppression hides (listed only
+	// Suppressed is how many open anomalies a suppression hides (listed only
 	// with suppressed=1).
-	Suppressed   int `json:"suppressed"`
+	Suppressed int `json:"suppressed"`
+	// Acknowledged is how many of the open ones listed somebody acknowledged.
 	Acknowledged int `json:"acknowledged"`
-	MinHours     int `json:"min_hours"`
+	// Truncated is set when there are more than are listed: the open ones
+	// come first, then the newest.
+	Truncated bool `json:"truncated,omitempty"`
+	MinHours  int  `json:"min_hours"`
 	// SustainMins is the default; each metric carries its own.
 	SustainMins   int `json:"sustain_minutes"`
 	RetentionDays int `json:"closed_retention_days"`
@@ -247,6 +251,7 @@ func (s *Server) handleListAnomalies(w http.ResponseWriter, r *http.Request) {
 	resp := listAnomaliesResponse{Groups: []anomalyGroupView{}, Anomalies: []anomalyView{},
 		Metrics: anomalyMetricViews(metrics, access.sensor), MinHours: anomaly.MinBaselineHours,
 		SustainMins: int(anomaly.Sustain.Minutes()), RetentionDays: int(anomalyRetention.Closed.Hours() / 24)}
+	resp.Truncated = len(rows) == store.AnomaliesListed
 	var items []anomaly.Item
 	agentsOf := map[string]string{}
 	for _, a := range rows {
@@ -255,12 +260,14 @@ func (s *Server) handleListAnomalies(w http.ResponseWriter, r *http.Request) {
 		}
 		sup := suppressor(a.AgentID, a.Metric)
 		if sup != "" {
-			resp.Suppressed++
+			if a.EndedAt == nil {
+				resp.Suppressed++
+			}
 			if !withSuppressed {
 				continue
 			}
 		}
-		if a.AcknowledgedAt != nil {
+		if a.AcknowledgedAt != nil && a.EndedAt == nil {
 			resp.Acknowledged++
 		}
 		resp.Anomalies = append(resp.Anomalies, newAnomalyView(metrics[a.Metric], a, sup))

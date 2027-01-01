@@ -51,13 +51,17 @@ type listDeploymentsResponse struct {
 	Active      []deploymentSummary `json:"active"`
 	Deployments []deploymentSummary `json:"deployments"`
 	Inactive    []deploymentSummary `json:"inactive"`
+	// Total is how many are recorded, listed or not. Listed are the newest
+	// 200, and older ones whose rollout is still open or whose jobs wait for
+	// a maintenance window.
+	Total int `json:"total"`
 }
 
 // deploymentListRuns is how many of the newest runs the list holds.
 const deploymentListRuns = 200
 
 func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
-	runs, err := s.store.ListPatchJobRuns(r.Context(), deploymentListRuns)
+	runs, total, err := s.store.ListDeploymentRuns(r.Context(), deploymentListRuns)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -110,7 +114,7 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSONResponse(w, listDeploymentsResponse{
-		Deployments: out, Active: active, Inactive: inactive,
+		Deployments: out, Active: active, Inactive: inactive, Total: total,
 	})
 }
 

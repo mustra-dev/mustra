@@ -31,19 +31,22 @@ type ManagedCert struct {
 	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty" api:"readonly"`
 	LastDetail    string     `json:"last_detail" api:"readonly"`
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
-	CreatedBy     string     `json:"created_by" api:"readonly"`
-	CreatedAt     time.Time  `json:"created_at" api:"readonly"`
+	// WaitingBy is who asked for the renewal that waits for the endpoint to be
+	// online again, "schedule" when nobody did.
+	WaitingBy string    `json:"waiting_by,omitempty" api:"readonly"`
+	CreatedBy string    `json:"created_by" api:"readonly"`
+	CreatedAt time.Time `json:"created_at" api:"readonly"`
 }
 
 const managedCertCols = `m.id, m.agent_id, coalesce(a.hostname, ''), m.name, m.names, m.cert_path, m.key_path, m.reload_cmd,
   m.verify_port, m.ca, m.renew_days, m.approval, m.enabled, m.state, m.last_renewed_at, m.last_attempt_at,
-  m.last_detail, m.expires_at, m.created_by, m.created_at, m.win_bind, m.iis_site`
+  m.last_detail, m.expires_at, m.created_by, m.created_at, m.win_bind, m.iis_site, m.waiting_by`
 
 func scanManagedCert(row pgx.Row) (ManagedCert, error) {
 	var m ManagedCert
 	err := row.Scan(&m.ID, &m.AgentID, &m.Hostname, &m.Name, &m.Names, &m.CertPath, &m.KeyPath, &m.ReloadCmd,
 		&m.VerifyPort, &m.CA, &m.RenewDays, &m.Approval, &m.Enabled, &m.State, &m.LastRenewedAt, &m.LastAttemptAt,
-		&m.LastDetail, &m.ExpiresAt, &m.CreatedBy, &m.CreatedAt, &m.WinBind, &m.IISSite)
+		&m.LastDetail, &m.ExpiresAt, &m.CreatedBy, &m.CreatedAt, &m.WinBind, &m.IISSite, &m.WaitingBy)
 	return m, err
 }
 
@@ -75,13 +78,16 @@ func (s *Store) GetManagedCert(ctx context.Context, id string) (*ManagedCert, er
 	return &m, nil
 }
 
+// SaveManagedCert inserts or updates. A renewal waiting for the endpoint ends:
+// it was asked for, and perhaps approved, for the certificate as it was.
 func (s *Store) SaveManagedCert(ctx context.Context, m ManagedCert) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO managed_certs (id, agent_id, name, names, cert_path, key_path, reload_cmd, verify_port, ca, renew_days, approval, enabled, created_by, win_bind, iis_site)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 ON CONFLICT (id) DO UPDATE SET agent_id=EXCLUDED.agent_id, name=EXCLUDED.name, names=EXCLUDED.names, cert_path=EXCLUDED.cert_path,
   key_path=EXCLUDED.key_path, reload_cmd=EXCLUDED.reload_cmd, verify_port=EXCLUDED.verify_port, ca=EXCLUDED.ca,
   renew_days=EXCLUDED.renew_days, approval=EXCLUDED.approval, enabled=EXCLUDED.enabled, win_bind=EXCLUDED.win_bind,
-  iis_site=EXCLUDED.iis_site, updated_at=now()`,
+  iis_site=EXCLUDED.iis_site, updated_at=now(), waiting_by='',
+  state=CASE WHEN managed_certs.waiting_by <> '' THEN 'idle' ELSE managed_certs.state END`,
 		m.ID, m.AgentID, m.Name, m.Names, m.CertPath, m.KeyPath, m.ReloadCmd, m.VerifyPort, m.CA, m.RenewDays, m.Approval, m.Enabled, m.CreatedBy, m.WinBind, m.IISSite)
 	if err != nil {
 		return fmt.Errorf("save managed cert: %w", err)
@@ -97,9 +103,17 @@ func (s *Store) DeleteManagedCert(ctx context.Context, id string) error {
 // SetManagedCertState records where a renewal stands. renewed sets the
 // renewal time and the new expiry; a nil expires leaves it alone.
 func (s *Store) SetManagedCertState(ctx context.Context, id, state, detail string, renewed bool, expires *time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE managed_certs SET state = $2, last_detail = $3, last_attempt_at = now(),
+	_, err := s.pool.Exec(ctx, `UPDATE managed_certs SET state = $2, last_detail = $3, last_attempt_at = now(), waiting_by = '',
   last_renewed_at = CASE WHEN $4 THEN now() ELSE last_renewed_at END,
   expires_at = coalesce($5, expires_at), updated_at = now() WHERE id = $1`, id, state, storableText(detail), renewed, expires)
+	return err
+}
+
+// SetManagedCertWaiting records a renewal that failed because the endpoint is
+// offline and is done when it is back.
+func (s *Store) SetManagedCertWaiting(ctx context.Context, id, by, detail string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE managed_certs SET state = 'failed', last_detail = $3, last_attempt_at = now(),
+  waiting_by = $2, updated_at = now() WHERE id = $1`, id, by, storableText(detail))
 	return err
 }
 

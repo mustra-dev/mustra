@@ -71,6 +71,10 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := keepGroupMembers(ctx, pool); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("convert computer group rules: %w", err)
+	}
 	return &Store{pool: pool}, nil
 }
 

@@ -33,7 +33,9 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -342,6 +344,53 @@ func (a *Agent) releaseQuarantine(ctx context.Context, be quarantineBackend, run
 		detail = "Released: this endpoint had no quarantine recorded; any rules of mustra's left over were removed"
 	}
 	a.quarantineResult(ctx, runID, actionID, true, detail, rep)
+}
+
+// ReleaseQuarantineForUninstall lifts a quarantine this endpoint is in, for the
+// uninstaller, once the service is stopped. The rules are the firewall's, not
+// the agent's: left behind they kept the machine cut off, across restarts on
+// Windows, with no agent left that the console could tell to release it.
+//
+// An error means a quarantine is still in place. A database that cannot be
+// read is only a warning: it would never become readable, and an agent that
+// was not in quarantine could then not be uninstalled at all.
+func ReleaseQuarantineForUninstall(dataDir string) (released bool, warning string, err error) {
+	released, err = releaseForUninstall(dataDir, platformQuarantineBackend)
+	if errors.Is(err, errQuarantineUnknown) {
+		return false, err.Error(), nil
+	}
+	return released, "", err
+}
+
+var errQuarantineUnknown = errors.New("could not tell whether this endpoint is in network quarantine; if it has no network afterwards, remove mustra's firewall rules")
+
+func releaseForUninstall(dataDir string, backend func(pref, dataDir string) (quarantineBackend, error)) (bool, error) {
+	path := filepath.Join(dataDir, "mustra-agent.db")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	store, err := OpenStore(path)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errQuarantineUnknown, err)
+	}
+	defer store.Close()
+	st, err := store.loadQuarantine()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errQuarantineUnknown, err)
+	}
+	if st == nil {
+		return false, nil
+	}
+	be, err := backend(st.Saved.Backend, dataDir)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*quarantineCmdTimeout)
+	defer cancel()
+	if err := be.Release(ctx, st.Saved); err != nil {
+		return false, err
+	}
+	return true, store.clearQuarantine()
 }
 
 // verifyQuarantine waits for the broker to be reachable through the rules.

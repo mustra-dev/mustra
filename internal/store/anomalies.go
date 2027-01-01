@@ -314,14 +314,18 @@ func scanAnomaly(row pgx.Row) (Anomaly, error) {
 	return x, err
 }
 
+// AnomaliesListed is the most ListAnomalies returns.
+const AnomaliesListed = 5000
+
 // AnomalyFilter narrows ListAnomalies. State is "open" (the default),
-// "closed" or "all"; closed and all cover the last 90 days.
+// "closed" or "all"; closed ones are kept as long as retention says.
 type AnomalyFilter struct {
 	State   string
 	AgentID string
 }
 
-// ListAnomalies returns anomalies, newest first.
+// ListAnomalies returns anomalies, the open ones first and each newest first:
+// those that settled since may not push an open one off the end.
 func (s *Store) ListAnomalies(ctx context.Context, f AnomalyFilter) ([]Anomaly, error) {
 	where := "n.ended_at IS NULL"
 	switch f.State {
@@ -334,8 +338,8 @@ func (s *Store) ListAnomalies(ctx context.Context, f AnomalyFilter) ([]Anomaly, 
 SELECT `+anomalyCols+`
 FROM anomalies n JOIN agents a ON a.agent_id = n.agent_id
 WHERE `+where+` AND ($1 = '' OR n.agent_id = $1)
-ORDER BY n.started_at DESC
-LIMIT 5000`, f.AgentID)
+ORDER BY (n.ended_at IS NULL) DESC, n.started_at DESC
+LIMIT $2`, f.AgentID, AnomaliesListed)
 	if err != nil {
 		return nil, fmt.Errorf("list anomalies: %w", err)
 	}

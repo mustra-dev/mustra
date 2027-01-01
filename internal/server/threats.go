@@ -264,6 +264,16 @@ func (f *threatFleet) evaluate(cves []string, rule store.ThreatRule) ([]threatEn
 	}
 	if ruleChecks(rule) {
 		re := f.appMatcher(rule)
+		// The same few thousand names are installed everywhere.
+		matched := map[string]bool{}
+		matches := func(name string) bool {
+			hit, known := matched[name]
+			if !known {
+				hit = re.MatchString(name)
+				matched[name] = hit
+			}
+			return hit
+		}
 		for id, a := range f.agents {
 			if by[id] != nil || (len(rule.OS) > 0 && !containsString(rule.OS, a.OS)) {
 				continue
@@ -275,7 +285,7 @@ func (f *threatFleet) evaluate(cves []string, rule store.ThreatRule) ([]threatEn
 				continue
 			}
 			for _, sw := range f.software[id] {
-				if re.MatchString(sw.Name) {
+				if matches(sw.Name) {
 					if a.OS == "linux" && f.scanned[id] {
 						cleared++
 					} else {
@@ -417,15 +427,17 @@ func (s *Server) threatBriefings(ctx context.Context, wholeFleet bool) (*threatS
 		if !known {
 			rule = store.ThreatRule{Label: strings.TrimSpace(k.Vendor + " " + k.Product)}
 		}
-		eps, cleared := fleet.evaluate([]string{cve}, rule)
-		vuln, present := countStatus(eps)
 		recent := k.DateAdded != nil && k.DateAdded.After(since)
 		// Older entries only when the scan confirms them. An installed
 		// product alone would bring back Heartbleed for every OpenSSL,
-		// and an operating system every Windows entry since 2021.
-		if !recent && vuln == 0 {
+		// and an operating system every Windows entry since 2021. Asked
+		// before looking for the product: KEV has over a thousand entries,
+		// and each search goes through all the software of the fleet.
+		if !recent && len(fleet.findings[cve]) == 0 {
 			continue
 		}
+		eps, cleared := fleet.evaluate([]string{cve}, rule)
+		vuln, present := countStatus(eps)
 		br := threatBriefing{ID: "kev-" + cve, Kind: "kev", Title: firstNonEmpty(k.Name, cve), CVEs: []string{cve}, Vendor: k.Vendor, Product: k.Product,
 			Summary: k.Description, DateAdded: k.DateAdded, DueDate: k.DueDate, Ransomware: k.Ransomware, KEV: true, EPSS: k.EPSS,
 			Rule:       threatRuleView{Label: rule.Label, Checked: ruleChecks(rule), Appliance: rule.Appliance, Note: rule.Note},

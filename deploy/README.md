@@ -295,6 +295,11 @@ the operator explicitly allowed a downgrade for that one endpoint, swaps the
 binary atomically and rolls back if the new build does not start and reach the
 console within three minutes. No install script is run to update.
 
+If you replace that key, endpoints refuse updates signed with the new one until
+you run an install command with a new token on them, which brings them the key
+(agent 1.43.0; an older agent has to be uninstalled first). Keep
+`MUSTRA_AGENT_SIGNING_KEY` with your backups so that you never have to.
+
 **Revoking** an endpoint: `POST /api/agents/<id>/revoke-credential` (deploy.manage);
 see [Disconnecting revoked agents at once](#disconnecting-revoked-agents-at-once).
 To bring the machine back, run the install command with a new token on it: it
@@ -444,8 +449,9 @@ live here in `deploy/` rather than in the database:
   encrypted with it, so restoring a database onto a deployment with a
   different key leaves those rows undecryptable. A backup carrying the key
   that protects it would protect nothing.
-- `nats/certs/`. Losing them takes the bus down; they are regenerated with
-  `nats/gen-certs.sh`, not restored.
+- `nats/certs/`. Every installed agent verifies the broker against the CA in
+  it. Without `ca.crt` and `ca.key` you can only make a new one, and then
+  every agent has to be reinstalled.
 
 Back both up by whatever means you already use for host files, and keep them
 somewhere other than the machine they came from. Or have every backup carry

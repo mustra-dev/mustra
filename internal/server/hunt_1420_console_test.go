@@ -66,7 +66,7 @@ class Row {
 const rows = [new Row(["b-host", "linux", "1"]), new Row(["a-host", "windows", "2"])];
 const state = { order: [1, 0, 2], hidden: [], filters: {}, sortCol: 0, sortDir: 1 };
 const originalHeaders = [0, 1, 2].map(() => ({ style: {}, _dtFilterCell: { style: {} } }));
-const headRow = { appendChild() {} }, filterRow = headRow, cappedNote = {}, capped = false;
+const headRow = { cells: [...originalHeaders], appendChild(th) { this.cells.splice(this.cells.indexOf(th), 1); this.cells.push(th); } }, filterRow = headRow, cappedNote = {}, capped = false;
 const table = { tBodies: [{ appendChild(r) { rows.splice(rows.indexOf(r), 1); rows.push(r); } }], dispatchEvent() {} };
 const dataRows = () => [...rows];
 ` + cut("  // A row's cells in the page's own", "  // --- filter row ---") +

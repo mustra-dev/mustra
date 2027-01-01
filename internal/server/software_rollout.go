@@ -55,6 +55,9 @@ type softwareRolloutParams struct {
 	// still sent to its endpoints; 0 is until the ring's deadline. A published
 	// package's jobs carry their own.
 	ExpireSeconds int `json:"expire_seconds,omitempty"`
+	// NotifyMessageID is the end-user notification each ring's endpoints are
+	// shown as the ring starts.
+	NotifyMessageID string `json:"notify_message_id,omitempty"`
 }
 
 // softwareRolloutPayload is what the API does not show.
@@ -316,7 +319,9 @@ func (d softwareRingDriver) afterSave(ctx context.Context, r *store.RingRollout,
 		if e.Kind != "ring_started" {
 			continue
 		}
-		if softwareParams(r).RevisionID == "" {
+		p := softwareParams(r)
+		d.s.sendDeployNotice(ctx, p.NotifyMessageID, r.Rings[e.Ring].AgentIDs, p.RequestedBy, r.SourceName)
+		if p.RevisionID == "" {
 			d.s.sendCommandRing(r, e.Ring)
 		} else if err := d.s.store.ReleaseDeployJobs(ctx, r.Rings[e.Ring].RunID, r.Rings[e.Ring].AgentIDs); err != nil {
 			d.s.logger.Warn("release a ring's deploy jobs failed; retrying next tick", "rollout", r.ID, "error", err)

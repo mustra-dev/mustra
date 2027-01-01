@@ -282,10 +282,9 @@ func (s *Server) handleDeployPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "target and credential_id are required", http.StatusBadRequest)
 		return
 	}
+	// Left empty when nobody named one: the installer then keeps the site of a
+	// host that already has the agent.
 	site := req.Site
-	if site == "" {
-		site = defaultSite
-	}
 
 	cred, err := s.vault.Resolve(r.Context(), req.CredentialID)
 	if err != nil {

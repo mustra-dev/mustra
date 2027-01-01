@@ -2122,10 +2122,13 @@ function invParams() {
   const q = document.getElementById("inv-q").value.trim(), f = document.getElementById("inv-filter").value, d = document.getElementById("inv-days").value;
   return `days=${encodeURIComponent(d)}&filter=${encodeURIComponent(f)}&q=${encodeURIComponent(q)}`;
 }
+let invTurn = 0;
 async function loadInventory() {
+  const turn = ++invTurn;
   const resp = await fetch(`/api/software-inventory?${invParams()}`);
   if (!resp.ok) return;
   const data = await resp.json();
+  if (turn !== invTurn) return; // the filters changed meanwhile
   inventory = data.products || []; inventorySummary = data.summary || {};
   const sm = inventorySummary;
   const costs = field => (sm.costs || []).filter(c => c[field]).map(c => fmtCents(c[field], c.currency)).join(" + ") || "—";

@@ -55,6 +55,7 @@ func main() {
 		applyUpdate     = flag.String("apply-update", "", "internal: apply a staged, verified update described by this state file, then exit")
 		recoverDir      = flag.String("recover", "", "internal: the recovery job; restart the agent, or restore its last known good build, if it stopped running (this data dir), then exit")
 		recoverExe      = flag.String("recover-exe", "", "internal: the installed agent binary the recovery job looks after")
+		releaseQuar     = flag.String("release-quarantine", "", "internal: the uninstaller's; lift a network quarantine recorded in this data dir, then exit")
 		verifyUninstall = flag.String("verify-uninstall-password", "",
 			"check a password from stdin against the bcrypt hash in this file, then exit; used by the endpoint uninstaller")
 		logLevel = flag.String("log-level", envOr("MUSTRA_LOG_LEVEL", "info"), "log level: debug, info, warn, error")
@@ -94,6 +95,21 @@ func main() {
 		logger := slog.New(slog.NewTextHandler(updateLog(*applyUpdate), nil))
 		if err := agent.ApplyUpdate(*applyUpdate, logger); err != nil {
 			os.Exit(1)
+		}
+		return
+	}
+
+	if *releaseQuar != "" {
+		released, warning, err := agent.ReleaseQuarantineForUninstall(*releaseQuar)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitQuarantineKept)
+		}
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, warning)
+		}
+		if released {
+			fmt.Println("This endpoint was in network quarantine. The quarantine was lifted.")
 		}
 		return
 	}
@@ -185,6 +201,10 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// exitQuarantineKept tells the uninstaller that the endpoint may still be cut
+// off, as opposed to an agent too old to know the flag (which exits with 2).
+const exitQuarantineKept = 3
 
 // openServiceLog opens the agent's log file, rotating it once if it has
 // grown past 10MB. A service runs unattended for months; an unbounded log

@@ -614,13 +614,21 @@ document.addEventListener("click", e => {
 // --- live activity ----------------------------------------------------
 
 let actKind = "process";
+// The feed holds the newest events; a few thousand endpoints fill it in
+// seconds, which must not read as all there was.
+const ACTIVITY_LISTED = 300;
+const newestShown = n => n < ACTIVITY_LISTED ? `${n} shown` : `the newest ${n} shown; filter to reach older ones`;
+// An answer that took longer than the one asked for after it is dropped.
+let actAsked = 0;
 async function loadActivity() {
-  if (actKind !== "process") return loadRecorderActivity();
+  const asked = ++actAsked;
+  if (actKind !== "process") return loadRecorderActivity(asked);
   document.getElementById("act-head").innerHTML = "<tr><th>When</th><th>Endpoint</th><th>Process</th><th>User</th><th>Command line</th><th>Indicator</th></tr>";
   const q = document.getElementById("act-search").value.trim();
   const matched = document.getElementById("act-matched").checked;
-  const resp = await fetch("/api/process-events?limit=300"
+  const resp = await fetch("/api/process-events?limit=" + ACTIVITY_LISTED
     + (q ? "&q=" + encodeURIComponent(q) : "") + (matched ? "&matched=1" : ""));
+  if (asked !== actAsked) return;
   if (!resp.ok) {
     document.getElementById("act-body").innerHTML =
       `<tr><td class="empty" colspan="6">couldn't load activity</td></tr>`;
@@ -651,7 +659,7 @@ async function loadActivity() {
        does not have.`;
 
   document.getElementById("act-status").textContent =
-    `${events.length} shown · timeline kept ${d.retention_hours || 48}h, matches ${d.matched_retention_days || 30} days`;
+    `${newestShown(events.length)} · timeline kept ${d.retention_hours || 48}h, matches ${d.matched_retention_days || 30} days`;
 
   document.getElementById("act-body").innerHTML = events.length === 0
     ? `<tr><td class="empty" colspan="6">nothing recorded yet</td></tr>`
@@ -871,10 +879,11 @@ const SOURCE_NOTE = {
   logon: "Linux from the journal (sshd, sudo, su, login); Windows from the Security log (4624, 4625, 4648; service and machine-account logons filtered); macOS from `last`.",
   log: "Events of Windows event logs, Linux auditd and the Linux system log that a Sigma rule asks for. Endpoints read only the logs that enabled rules name, and send only what matches one; without such a rule nothing is read.",
 };
-async function loadRecorderActivity() {
+async function loadRecorderActivity(asked) {
   const q = document.getElementById("act-search").value.trim();
   const matched = document.getElementById("act-matched").checked;
-  const resp = await fetch(`/api/recorder-events?limit=300&kind=${encodeURIComponent(actKind)}` + (q ? "&q=" + encodeURIComponent(q) : "") + (matched ? "&matched=1" : ""));
+  const resp = await fetch(`/api/recorder-events?limit=${ACTIVITY_LISTED}&kind=${encodeURIComponent(actKind)}` + (q ? "&q=" + encodeURIComponent(q) : "") + (matched ? "&matched=1" : ""));
+  if (asked !== actAsked) return;
   if (!resp.ok) { document.getElementById("act-body").innerHTML = `<tr><td class="empty" colspan="7">couldn't load ${escapeHtml(actKind)} events</td></tr>`; return; }
   const d = await resp.json();
   const events = d.events || [];
@@ -887,7 +896,7 @@ async function loadRecorderActivity() {
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div><div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(t.value)}</div></div>`).join("");
   const sources = Object.entries(sum.sources || {}).filter(([k]) => k).map(([k, n]) => `${n} via ${k}`).join(", ");
   document.getElementById("act-source-note").innerHTML = `${escapeHtml(SOURCE_NOTE[actKind])}${sources ? ` <b>Reporting now:</b> ${escapeHtml(sources)}.` : ` No endpoint has reported this kind yet (agent ${actKind === "log" ? "1.14.0" : "0.46.0"} or newer).`}`;
-  document.getElementById("act-status").textContent = `${events.length} shown · timeline kept ${d.retention_hours || 48}h, matches ${d.matched_retention_days || 30} days`;
+  document.getElementById("act-status").textContent = `${newestShown(events.length)} · timeline kept ${d.retention_hours || 48}h, matches ${d.matched_retention_days || 30} days`;
   const heads = {
     network: ["When", "Endpoint", "Process", "Direction", "Remote", "Local", "Signal"],
     dns: ["When", "Endpoint", "Process", "Query", "Answers", "", "Signal"],

@@ -4,6 +4,56 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.53.0 — 2027-01-01
+
+Server 1.53.0 and agents 1.43.0. Update the server first; older agents keep working. Three columns are added to existing
+tables at the first start; no manual step.
+
+What behaves differently afterwards:
+- **Uninstalling the agent lifts a network quarantine.** Left behind, its firewall rules kept the machine cut off with
+  nothing to release it. If they cannot be removed, the uninstaller stops and says so. Needs agent 1.43.0.
+- **After the update signing key was replaced, an install command with a new token brings an endpoint the new key.** It had
+  to be uninstalled first. Needs agent 1.43.0.
+- **An install command that names no site keeps the endpoint's site.** It used to move it to the default one, and out of
+  the groups and schedules that target its site.
+- **A rollout's end-user notice is shown as each ring starts,** not to everyone at the beginning.
+- **"Has a value" and "has no value" ask about the field you name,** not about its whole sensor: `directory.domain
+  not_exists` finds endpoints in no domain. Saved computer groups keep their members: their rules are rewritten once, as a
+  comparison of the sensor's count. Add the rule again to use the new meaning. Saved questions use it at once.
+- **A playbook message that gets no answer is recorded as "no response",** not as failed. It still stops the playbook
+  unless the step says to carry on.
+- **Home refreshes less often on a large fleet:** every 7 seconds at 3,000 endpoints, never slower than every 10.
+- **Home Assistant: an ordinary install command is refused while the add-on is set to inventory and patching only.** Use
+  one created for that mode.
+
+### Added
+- `deploy/nats/gen-certs.sh --add <address>` adds an address to the broker's certificate and keeps those it has.
+- `GET /api/compliance/results` takes `state` and `limit`. Without them it lists everything, as before.
+
+### Fixed
+- **Large fleets: Threats, Deployments, Comply, Patch and Home open or update much faster.** With 3,000 endpoints, Threats
+  took 11 seconds and takes less than one.
+- **A halted or waiting deployment stays under Active,** however many started after it.
+- **Lists that are cut say so:** Deployments, Anomalies, Hunt, Integrity and Enforce.
+- **A group preview always matches the rules on the page,** and filters in software inventory, components and controls no
+  longer show a late answer to an earlier choice.
+- **Computer Groups names the endpoints whose data could not be read,** as rules on that data leave them out.
+- **Changing a saved question restarts the history of the dashboard panels that use it.**
+- **A compliance policy file over 8 MB is refused** instead of being cut off.
+- Anomalies counts only open ones as acknowledged or suppressed, and a dashboard alert no longer rounds its number onto the
+  threshold.
+- **Percentage rings keep their share when a rollout's target shrinks,** as it does when patched endpoints leave it.
+- **Cancelling a deployment whose start was not confirmed asks the endpoint.** It was marked cancelled, although it may run.
+- **Certificate and app credential renewals that found the endpoint offline run soon after it is back,** not up to twelve
+  hours later.
+- **Every app credential that a renewal replaced is removed at the provider,** also when two renewals fall within one grace
+  period.
+- **Agents install again on RHEL and Rocky 8 and Ubuntu 20.04,** whose curl is older.
+- **Updating the Home Assistant add-on keeps its options,** and an add-on set to inventory and patching only can be updated.
+- **The Windows uninstaller accepts a password with accented letters.** Run an install command to get the new uninstaller.
+- Late results of a deleted draft's test are dropped.
+- The server guide and deploy/README describe HTTPS, the agents' address and the broker's certificates correctly.
+
 ## 1.52.0 — 2027-01-01
 
 Server 1.52.0 and agents 1.42.0. Update the server first; older agents keep working. No new tables or columns.

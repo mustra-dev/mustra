@@ -931,7 +931,9 @@ function componentParams() {
   return p;
 }
 
+let componentsTurn = 0;
 async function loadComponents() {
+  const turn = ++componentsTurn;
   const body = document.getElementById("sb-body");
   const note = document.getElementById("sb-note");
   let data;
@@ -940,12 +942,14 @@ async function loadComponents() {
     if (!r.ok) throw new Error((await r.text()).trim());
     data = await r.json();
   } catch (e) {
+    if (turn !== componentsTurn) return;
     note.hidden = false;
     note.textContent = "Search failed: " + e.message;
     body.innerHTML = '<tr><td class="empty" colspan="7">—</td></tr>';
     document.getElementById("sbi-body").innerHTML = '<tr><td class="empty" colspan="5">—</td></tr>';
     return;
   }
+  if (turn !== componentsTurn) return; // the filters changed meanwhile
   note.hidden = true;
   sbLast = Object.assign(data, { loaded: true });
   renderComponentTiles(data.summary || {});
