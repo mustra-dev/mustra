@@ -208,8 +208,10 @@ func groupCertificates(rows []fleetRow[[]*reportedCert], now time.Time) []certif
 				c.Deployments++
 			}
 			// /etc/ssl/certs is also where people put the certificate of
-			// their own server, and one that is served is in use.
-			if !c.IsCA && strings.HasPrefix(l.Path, "tls://") {
+			// their own server, and one that is served is in use. That goes for
+			// an authority too: endpoints report what a service presents as its
+			// own, never the chain, and no service presents a public root.
+			if strings.HasPrefix(l.Path, "tls://") {
 				c.TrustStore = false
 			}
 		}
