@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/nats-io/nats.go"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // An agent leaves the broker for a few seconds whenever its credentials are
@@ -69,6 +71,28 @@ func (s *Server) requestAgentOnce(ctx context.Context, subject string, payload [
 func (s *Server) commandAgent(ctx context.Context, agentID string, payload []byte, wait time.Duration) ([]byte, error) {
 	return s.requestAgent(ctx, agentID, bnats.Cmd(agentID), payload, wait)
 }
+
+// askAgent is commandAgent for a command that is answered at once. An error
+// is an endpoint that did not answer, and reads as noReplyReason.
+func (s *Server) askAgent(ctx context.Context, agentID string, cmd proto.AgentCommand, wait time.Duration) (res proto.AgentCommandResult, err error) {
+	payload, err := json.Marshal(cmd)
+	if err != nil {
+		return res, err
+	}
+	raw, err := s.commandAgent(ctx, agentID, payload, wait)
+	if err != nil {
+		return res, noReply{err}
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return proto.AgentCommandResult{}, errors.New("malformed answer from the endpoint")
+	}
+	return res, nil
+}
+
+type noReply struct{ error }
+
+func (e noReply) Error() string { return "the endpoint did not answer: " + noReplyReason(e.error) }
+func (e noReply) Unwrap() error { return e.error }
 
 func (s *Server) recentlySeen(ctx context.Context, agentID string) bool {
 	if s.store == nil || s.live == nil {

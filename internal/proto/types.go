@@ -1008,6 +1008,10 @@ type SensorSnapshot struct {
 	// IntegrityCut comes with an integrity list that does not hold every
 	// watched file (agent 1.33.0 and newer).
 	IntegrityCut *IntegrityCut `json:"integrity_cut,omitempty"`
+	// WatchRevision comes with an integrity list: the watch set it was made
+	// with, "" for the built-in paths alone. Agents before 1.40.0 leave it
+	// out.
+	WatchRevision *string `json:"watch_revision,omitempty"`
 }
 
 // AgentCommand is sent by the server to a single agent on its command

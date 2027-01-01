@@ -211,13 +211,18 @@ func (s *Store) DeleteIntegrityLabel(ctx context.Context, id string) error {
 }
 
 // AcknowledgeIntegrityChange marks a change investigated; the gap between
-// detection and this is what mean time to investigate measures.
-func (s *Store) AcknowledgeIntegrityChange(ctx context.Context, id int64, who string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE integrity_changes SET acknowledged_at = now(), acknowledged_by = $2 WHERE id = $1 AND acknowledged_at IS NULL`, id, who)
-	if err != nil {
-		return false, fmt.Errorf("acknowledge integrity change: %w", err)
+// detection and this is what mean time to investigate measures. It answers
+// the endpoint and path, and false when there was nothing left to mark.
+func (s *Store) AcknowledgeIntegrityChange(ctx context.Context, id int64, who string) (agentID, path string, ok bool, err error) {
+	err = s.pool.QueryRow(ctx, `UPDATE integrity_changes SET acknowledged_at = now(), acknowledged_by = $2
+		WHERE id = $1 AND acknowledged_at IS NULL RETURNING agent_id, path`, id, who).Scan(&agentID, &path)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	if err != nil {
+		return "", "", false, fmt.Errorf("acknowledge integrity change: %w", err)
+	}
+	return agentID, path, true, nil
 }
 
 // IntegrityMetrics are the Integrity Monitor headline numbers.

@@ -181,6 +181,9 @@ func TestUpdatesKeepWhatTheBodyLeavesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.st.DeleteAppCredConnection(context.Background(), connection) })
+	indicator := f.create("/api/hunt/iocs", `{"name":"`+n("indicator")+`","kind":"process_name","value":"p`+f.tag+`","severity":"critical","description":"d","source":"s"}`)
+	watchlist := f.create("/api/watchlists", `{"name":"`+n("watchlist")+`","description":"d","template":"t","paths":["/srv/lo"],"registry_keys":["HKLM\\Lo"],"follow_symlinks":true}`)
+	f.scriptChecker()
 	at := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
 
 	cases := []struct {
@@ -346,6 +349,16 @@ func TestUpdatesKeepWhatTheBodyLeavesOut(t *testing.T) {
 			t.Cleanup(func() { _, _ = f.st.DeleteAIConnection(context.Background(), id) })
 			return id
 		}},
+		{route: "PUT /api/hunt/iocs/{id}", add: func() string { return indicator }},
+		{route: "PUT /api/watchlists/{id}", add: func() string { return watchlist }},
+		{route: "PUT /api/integrity/monitors/{id}", add: func() string {
+			return f.create("/api/integrity/monitors", `{"name":"`+n("monitor")+`","watchlist_id":"`+watchlist+`","group_ids":["`+f.group+`"],"enabled":false}`)
+		}},
+		{route: "PUT /api/integrity/labels/{id}", add: func() string {
+			return f.create("/api/integrity/labels", `{"name":"`+n("label")+`","expected":true,"priority":7,"criteria":{"path_prefix":"/srv/lo"},"enabled":false}`)
+		}},
+		{route: "PUT /api/sensors/custom/{id}", add: func() string { return f.customSensor(n("sensor")) }},
+		{route: "PUT /api/evidence/settings", field: "quota_gb", value: "61", put: `{"retention_days":45,"quota_gb":60,"max_item_mb":700}`},
 		{route: "PUT /api/telemetry", field: "scrape", value: `{"enabled":true}`,
 			put: `{"metrics":{"enabled":true,"interval_seconds":45,"group_ids":["` + f.group + `"]},"remote_write":{"url":"http://127.0.0.1:1/w","username":"u","clear_secret":true},"scrape":{"enabled":false},"labels":{"job":"j","extra":{"a":"b"}}}`},
 		{route: "PUT /api/deploy/settings", field: "cache_mb", value: "77",
@@ -359,6 +372,7 @@ func TestUpdatesKeepWhatTheBodyLeavesOut(t *testing.T) {
 	tested := map[string]bool{
 		// Through the PUT of the same table entry.
 		"POST /api/playbooks": true, "POST /api/enforce/policies": true, "POST /api/schedules": true, "POST /api/software": true,
+		"POST /api/hunt/iocs": true, "POST /api/sensors/custom": true,
 	}
 	for _, c := range cases {
 		tested[c.route] = true
@@ -422,7 +436,8 @@ func TestUpdatesKeepWhatTheBodyLeavesOut(t *testing.T) {
 
 func (f *leftOutFixture) resetSettings() {
 	for _, key := range []string{settingTelemetry, deploySettingsKey, settingBackupScheduleEnabled, settingBackupHourUTC, settingBackupKeep, settingBackupIncludePackages,
-		settingBackupIncludeEvidence, settingProvisioning, settingSelfServiceBranding, settingEmailShared} {
+		settingBackupIncludeEvidence, settingProvisioning, settingSelfServiceBranding, settingEmailShared,
+		evidenceSettingRetention, evidenceSettingQuota, evidenceSettingMaxItem} {
 		_ = f.st.SetSetting(context.Background(), key, "", "test-cleanup")
 	}
 }

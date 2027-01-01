@@ -180,7 +180,7 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 // the snapshot, so a failure leaves nothing behind and the retry sees the
 // same two snapshots. For the same reason a lookup that fails is an error
 // here, not an empty diff, which would lose the changes for good.
-func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte, cut *proto.IntegrityCut) (store.IntegrityUpdate, error) {
+func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte, cut *proto.IntegrityCut, madeWith *string) (store.IntegrityUpdate, error) {
 	up := store.IntegrityUpdate{Cut: cut}
 	prev, err := s.store.GetSensorData(ctx, agentID, string(proto.SensorIntegrity))
 	if err != nil {
@@ -213,7 +213,10 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 
 	// A deployment mustra ran recently explains a lot of change. Look it up
 	// once for the whole diff rather than per file.
-	expected, because := s.recentChangeWindow(ctx, agentID)
+	because, expected, err := s.store.ActionExplainingChanges(ctx, agentID, time.Now().Add(-2*time.Hour))
+	if err != nil {
+		return up, err
+	}
 
 	now := time.Now()
 	add := func(path, kind, what, was, nowValue string) {
@@ -234,11 +237,12 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 	// Roots that became watched since the last snapshot: what appears under
 	// them is the baseline for that root, not a change. Without this, adding
 	// a watchlist reports every file it covers as "added" on every endpoint.
-	fresh, dropped, baseline, err := s.changedWatchRoots(ctx, agentID)
+	watch, err := s.changedWatchRoots(ctx, agentID, madeWith)
 	if err != nil {
 		return up, err
 	}
-	up.Baseline = baseline
+	fresh, dropped := watch.fresh, watch.dropped
+	up.Baseline = watch.baseline
 	opened, closed := followedSince(before, after), followedSince(after, before)
 	for _, f := range after {
 		seen[f.Path] = true
@@ -249,6 +253,11 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			}
 			add(f.Path, "added", "file", "", f.Hash)
 			continue
+		}
+		if watch.changed && old.SymlinkTarget != "" && f.SymlinkTarget != "" && isLinkMode(old.Mode) != isLinkMode(f.Mode) {
+			// Links are followed now, or no longer: the link itself and what
+			// it leads to have nothing to compare but where it points.
+			old.Hash, old.Size, old.Mode, old.Owner, old.Group = f.Hash, f.Size, f.Mode, f.Owner, f.Group
 		}
 		// Each on its own: a replaced file that also became setuid is two
 		// changes, and the second is the one to see.
@@ -285,6 +294,9 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 	}
 	return up, nil
 }
+
+// isLinkMode says whether a mode, as fs.FileMode prints it, is a link's.
+func isLinkMode(mode string) bool { return strings.HasPrefix(mode, "L") }
 
 // followedSince returns the watched folders that are the same link in both
 // lists, and whose files only the second one holds: agents before 1.36.0 list
@@ -323,27 +335,6 @@ func storableCut(c *proto.IntegrityCut) *proto.IntegrityCut {
 		}
 	}
 	return out
-}
-
-// recentChangeWindow reports whether mustra itself touched this endpoint
-// recently enough to explain file changes. This is what keeps FIM usable:
-// without it, every patch run produces a wall of findings that are simply
-// the patch run.
-func (s *Server) recentChangeWindow(ctx context.Context, agentID string) (bool, string) {
-	actions, err := s.store.ListAgentActions(ctx, agentID, 5)
-	if err != nil || len(actions) == 0 {
-		return false, ""
-	}
-	for _, a := range actions {
-		end := a.StartedAt
-		if a.FinishedAt != nil {
-			end = *a.FinishedAt
-		}
-		if time.Since(end) <= 2*time.Hour {
-			return true, a.Summary
-		}
-	}
-	return false, ""
 }
 
 func itoa(n int64) string {

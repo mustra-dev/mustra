@@ -120,7 +120,7 @@ func (m *saasMonitor) accept(r proto.SaaSReport, now time.Time) (int, error) {
 	if m.rateCount > saasSubmitPerMinute {
 		return 0, errSaaSRateLimit
 	}
-	if err := saasmon.ValidateReport(r, m.lib, now, saasMaxAge); err != nil {
+	if err := saasmon.ValidateReport(r, nil, now, saasMaxAge); err != nil {
 		return 0, err
 	}
 	if r.ExtensionVersion != "" {
@@ -128,6 +128,12 @@ func (m *saasMonitor) accept(r proto.SaaSReport, now time.Time) (int, error) {
 	}
 	kept := 0
 	for _, a := range r.Aggregates {
+		// An app or domain just taken out of the library is still in what the
+		// browser measured before. Only that is left out: refusing the report
+		// would make the extension throw away every other app's numbers too.
+		if saasmon.ValidateAggregate(a, m.lib, now, saasMaxAge) != nil {
+			continue
+		}
 		k := saasmon.KeyOf(a)
 		if cur, ok := m.pending[k]; ok {
 			saasmon.Merge(cur, a)

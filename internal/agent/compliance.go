@@ -196,10 +196,20 @@ func unreadablePath(rule string) string {
 		if !ok || !strings.HasPrefix(t, "f:") && !strings.HasPrefix(t, "d:") {
 			return ""
 		}
-		f, err := os.Open(strings.TrimSuffix(strings.TrimSpace(path), "/*"))
-		if err == nil {
-			_ = f.Close()
-		} else if errors.Is(err, os.ErrPermission) {
+		path = strings.TrimSuffix(strings.TrimSpace(path), "/*")
+		fi, err := os.Stat(path)
+		if err == nil && fi.IsDir() {
+			// Not os.Open: it can have become a pipe since.
+			var d *os.File
+			if d, err = openNoWait(path); err == nil {
+				_ = d.Close()
+			}
+		} else if err == nil && t[0] == 'f' && strings.Contains(rule, " -> ") {
+			if _, err = readContent(path); err != nil && !errors.Is(err, os.ErrPermission) {
+				return "the agent does not read it: " + err.Error()
+			}
+		}
+		if errors.Is(err, os.ErrPermission) {
 			return "the agent may not read it: " + err.Error()
 		}
 	}
@@ -324,7 +334,7 @@ func evaluateKnownRule(ctx context.Context, rule string) (bool, bool) {
 		if !hasMatcher {
 			return true, true
 		}
-		data, err := os.ReadFile(path)
+		data, err := readContent(path)
 		if err != nil {
 			return false, errors.Is(err, os.ErrNotExist)
 		}
@@ -716,7 +726,7 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 			if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() {
 				continue
 			}
-			data, err := os.ReadFile(path)
+			data, err := readContent(path)
 			if err != nil {
 				partial = true
 				continue

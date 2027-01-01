@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,7 +13,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -337,27 +338,14 @@ func (s *Server) deliverEUN(ctx context.Context, msg store.EUNMessage,
 			}
 
 			n := eunToProto(msg)
-			payload, err := json.Marshal(proto.AgentCommand{
+			res, err := s.askAgent(ctx, agentID, proto.AgentCommand{
 				Cmd: "notify_user", Notify: &n, RunID: runID, ActionID: actionID,
-			})
-			if err != nil {
-				return
+			}, 10*time.Second)
+			if err == nil && !res.OK {
+				err = errors.New(cmp.Or(res.Error, "malformed response"))
 			}
-
-			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			reply, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
 			if err != nil {
-				_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", "did not respond: "+err.Error())
-				return
-			}
-			var res proto.AgentCommandResult
-			if err := json.Unmarshal(reply.Data, &res); err != nil || !res.OK {
-				detail := "malformed response"
-				if res.Error != "" {
-					detail = res.Error
-				}
-				_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", detail)
+				_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", err.Error())
 				return
 			}
 			// Deliberately left open. The endpoint HAS the message; the

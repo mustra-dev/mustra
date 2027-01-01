@@ -115,7 +115,7 @@ var routeDocs = map[string]routeDoc{
 	"PUT /api/wake/settings":                  {Body: wakeSettings{}, Resp: wakeSettings{}, Errors: []int{400, 500}},
 	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/agents/{id}/revoke-credential": {NoBody: true, Resp: revokeAgentCredentialResponse{}, Errors: []int{400, 404, 500}},
-	"POST /api/agents/{id}/sensor-interval":   {Body: setSensorIntervalRequest{}, Resp: proto.AgentCommandResult{}, Errors: []int{400, 500, 502, 503, 504}},
+	"POST /api/agents/{id}/sensor-interval":   {Body: setSensorIntervalRequest{}, Resp: proto.AgentCommandResult{}, Errors: []int{400, 503, 504}},
 	"GET /api/agents/{id}/sensor/{kind}":      {Resp: sensorDataResponse{}, Errors: []int{403, 404, 500}},
 	"POST /api/agents/{id}/update":            {NoBody: true, Query: []queryParam{flag("allow_downgrade", "install the served build even when the endpoint runs a newer one")}, Resp: updateAgentsResponse{}, Errors: []int{404, 500}},
 	"GET /api/agents/{id}/versions":           {Resp: agentVersionHistoryResponse{}, Errors: []int{500}},
@@ -393,7 +393,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/deploy/autoscan":                        {NoBody: true, Resp: deployAutoScanResponse{}, Errors: []int{400, 500}},
 	"GET /api/deploy/credentials":                      {Resp: listCredentialsResponse{}, Errors: []int{500, 503}},
 	"POST /api/deploy/credentials":                     {Body: createCredentialRequest{}, Resp: store.DeployCredential{}, Errors: []int{400, 500, 503}},
-	"DELETE /api/deploy/credentials/{id}":              {Status: 204, Errors: []int{500, 503}},
+	"DELETE /api/deploy/credentials/{id}":              {Status: 204, Errors: []int{409, 500, 503}},
 	"GET /api/deploy/credentials/{id}/public-key":      {Resp: credentialPublicKeyResponse{}, Errors: []int{400, 503}},
 	"GET /api/deploy/deployments":                      {Resp: listAgentDeploymentsResponse{}, Errors: []int{500}},
 	"GET /api/deploy/jobs":                             {Query: []queryParam{{Name: "run_id", Desc: "only jobs of this deployment run, all of them; otherwise at most the newest 1,000 are listed"}, {Name: "agent_id", Desc: "only jobs of this endpoint"}, {Name: "id", Desc: "only the job with this ID"}}, Resp: deployJobsResponse{}, Errors: []int{500}},
@@ -585,7 +585,7 @@ var routeDocs = map[string]routeDoc{
 
 	// hunt
 	"GET /api/hunt/findings":                  {Resp: listIOCFindingsResponse{}, Errors: []int{500}},
-	"POST /api/hunt/findings/{id}/ack":        {Body: ackIOCFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 500}},
+	"POST /api/hunt/findings/{id}/ack":        {Body: ackIOCFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 404, 500}},
 	"GET /api/hunt/iocs":                      {Resp: listIOCsResponse{}, Errors: []int{500}},
 	"POST /api/hunt/iocs":                     {Body: upsertIOCRequest{}, Resp: store.IOC{}, Errors: []int{400, 500}},
 	"PUT /api/hunt/iocs/{id}":                 {Body: upsertIOCRequest{}, Resp: store.IOC{}, Errors: []int{400, 500}},

@@ -324,6 +324,14 @@ func (s *Server) handleUploadProvisioningFile(w http.ResponseWriter, r *http.Req
 	}
 	role := ""
 	var rec store.ProvisioningAsset
+	// A boot file is up to gigabytes, and nothing else would ever remove one
+	// that no image came to use.
+	kept := false
+	defer func() {
+		if rec.FileID != "" && !kept {
+			removeProvisioningFile(rec.FileID)
+		}
+	}()
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -338,6 +346,10 @@ func (s *Server) handleUploadProvisioningFile(w http.ResponseWriter, r *http.Req
 			b, _ := io.ReadAll(io.LimitReader(part, 64))
 			role = strings.TrimSpace(string(b))
 		case "file":
+			if rec.FileID != "" {
+				http.Error(w, "send one \"file\" for each upload", http.StatusBadRequest)
+				return
+			}
 			// The role comes first so a wrong one is refused before
 			// gigabytes are written.
 			if !containsString(provisioningAssetRoles[im.Family], role) {
@@ -358,15 +370,14 @@ func (s *Server) handleUploadProvisioningFile(w http.ResponseWriter, r *http.Req
 	}
 	saved, old, err := s.store.SetProvisioningImageFile(ctx, im.ID, im.Family, role, rec)
 	if err != nil {
-		removeProvisioningFile(rec.FileID)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if saved == nil {
-		removeProvisioningFile(rec.FileID)
 		http.Error(w, "the image was deleted or changed to another family during the upload", http.StatusNotFound)
 		return
 	}
+	kept = true
 	if old != "" {
 		removeProvisioningFile(old)
 	}

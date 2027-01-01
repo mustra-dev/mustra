@@ -160,7 +160,7 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 			s.logSuperseded(snap)
 			return nil
 		}
-		up, err := s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data, storableCut(snap.IntegrityCut))
+		up, err := s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data, storableCut(snap.IntegrityCut), snap.WatchRevision)
 		if err != nil {
 			return err
 		}
@@ -183,7 +183,7 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 		snap.Data = s.escrowRecoveryKeys(ctx, snap)
 	}
 	if strings.HasPrefix(string(snap.Sensor), "custom_") {
-		return s.store.RecordCustomSensor(ctx, snap)
+		return s.store.RecordCustomSensor(ctx, snap, streamAt)
 	}
 	stored, err := s.store.RecordSensorSnapshot(ctx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, snap.Data)
 	if err != nil {

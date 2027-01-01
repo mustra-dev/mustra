@@ -54,7 +54,7 @@ ON CONFLICT (agent_id, sensor) DO UPDATE SET
     data = EXCLUDED.data,
     stream_at = EXCLUDED.stream_at
 WHERE NOT ` + fmt.Sprintf(streamNewer, "agent_sensor_data.stream_at", "EXCLUDED.stream_at")
-	tag, err := db.Exec(ctx, q, agentID, sensor, collectedAt, data, streamAt)
+	tag, err := db.Exec(ctx, q, agentID, sensor, collectedAt, storableJSON(data), streamAt)
 	if err != nil {
 		return false, fmt.Errorf("record sensor snapshot: %w", err)
 	}

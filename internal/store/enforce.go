@@ -127,6 +127,18 @@ ORDER BY lower(p.name)`)
 	return out, rows.Err()
 }
 
+// EnforcePoliciesUsingCredential names the policies that hold a stored
+// credential, so that deleting it can refuse rather than break them.
+func (s *Store) EnforcePoliciesUsingCredential(ctx context.Context, credentialID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT name FROM enforce_policies
+WHERE settings @> jsonb_build_array(jsonb_build_object('ansible', jsonb_build_object('vault_credential_id', $1::text)))
+ORDER BY lower(name)`, credentialID)
+	if err != nil {
+		return nil, fmt.Errorf("enforce policies using credential: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 func (s *Store) GetEnforcePolicy(ctx context.Context, id string) (*EnforcePolicy, error) {
 	row := s.pool.QueryRow(ctx, `
 SELECT `+enforcePolicyColumns+`

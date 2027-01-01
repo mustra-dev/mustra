@@ -1523,23 +1523,9 @@ func (s *Server) handleSetSensorInterval(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "the change could not be recorded in the audit log, so it was not sent", http.StatusServiceUnavailable)
 		return
 	}
-	cmd := proto.AgentCommand{Cmd: "set_sensor_interval", Sensor: proto.SensorKind(req.Sensor), IntervalSeconds: req.IntervalSeconds}
-	payload, err := json.Marshal(cmd)
+	result, err := s.askAgent(r.Context(), agentID, proto.AgentCommand{Cmd: "set_sensor_interval", Sensor: proto.SensorKind(req.Sensor), IntervalSeconds: req.IntervalSeconds}, 5*time.Second)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	rctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
-	if err != nil {
-		http.Error(w, "agent did not respond (offline, or NATS command subject unreachable): "+err.Error(), http.StatusGatewayTimeout)
-		return
-	}
-	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
-		http.Error(w, "malformed response from agent: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, err.Error(), http.StatusGatewayTimeout)
 		return
 	}
 	if !result.OK {

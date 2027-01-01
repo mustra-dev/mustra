@@ -4,6 +4,45 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.50.0 — 2026-12-31
+
+Server 1.50.0 and agents 1.40.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- **Discover can show devices it did not show before,** and raise alerts for them. It took a device for an endpoint when
+  the endpoint had once used that address.
+- **Versions of components are compared as their makers do:** 1.0 is 1.0.0, Final and RELEASE are not pre-releases, and
+  1.1.1w is later than 1.1.1. The list of vulnerable components can change.
+- **Only work that can change files marks a file change as expected.** Notices, surveys, evidence, quarantine, stopped
+  processes and jobs that still wait no longer do.
+- Deleting an Ansible Vault password that an Enforce policy uses is refused, with the names of the policies.
+
+### Security
+- **A local user can no longer hang or exhaust the agent through a file it reads** for a compliance check, Enforce or
+  integrity monitoring, such as a pipe or an endless or huge file. A file over 32 MB, or a link the agent refuses, is
+  unknown to these checks. Needs agent 1.40.0, so update the agents.
+
+### Fixed
+- **Notices, surveys, certificates, app credentials, temporary accounts, wake requests and settings reach an agent that is
+  just reconnecting.**
+- **A scheduled network survey runs once an endpoint is back** when all of its endpoints were offline.
+- **Updating indicators, watchlists, integrity monitors, labels, custom sensors and evidence settings keeps the fields the
+  request leaves out.**
+- **Evidence is not deleted early when its retention cannot be read,** and an empty storage field is no longer saved as 0.
+- **Endpoints keep their custom sensors when the server cannot read them for a moment,** results are kept in the order
+  they arrived, and a NUL character in the output no longer loses the report.
+- **Acknowledging an indicator or integrity finding is in the audit log,** and a deleted custom sensor is listed by name.
+  Acknowledging an indicator finding that does not exist answers 404.
+- **Turning "follow links" on or off no longer reports links as changed.**
+- **A failed upload of a provisioning boot file leaves no file.**
+- **An import whose source went silent says so** every time, instead of "context canceled" now and then.
+
+These need agent 1.40.0:
+- **An SBOM scan cut short by a restart runs again.**
+- **The download of a Go sensor no longer counts towards its timeout.**
+- **A late change of a watchlist no longer reports every file as added.**
+- **Removing an app from the SaaS library no longer discards the numbers of the others.**
+
 ## 1.49.0 — 2026-12-31
 
 Server 1.49.0 and agents 1.39.0. Update the server first; older agents keep working. No new tables or columns.

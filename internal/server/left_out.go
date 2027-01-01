@@ -80,6 +80,8 @@ func leftOutRoutes() map[string]leftOutFields {
 		except: []string{"agent_ids", "group_ids", "target_os", "target_site", "target_agent"},
 		tied:   map[string][]string{"package_id": {"revision_id", "operation", "parameters"}, "revision_id": {"follow_latest"}}}
 	software := leftOutFields{stored: storedBy((*store.Store).GetSoftwarePackage)}
+	indicator := leftOutFields{stored: storedBy((*store.Store).GetIOC)}
+	customSensor := leftOutFields{stored: storedBy((*store.Store).GetCustomSensor)}
 	revealRule := leftOutFields{stored: storedBy((*store.Store).GetRevealRule)}
 	return map[string]leftOutFields{
 		// These also update through a POST that names the record in its body.
@@ -92,6 +94,10 @@ func leftOutRoutes() map[string]leftOutFields {
 		"POST /api/software":             software,
 		"PUT /api/software/{id}":         software,
 		"POST /api/reveal/rules":         revealRule,
+		"POST /api/hunt/iocs":            indicator,
+		"PUT /api/hunt/iocs/{id}":        indicator,
+		"POST /api/sensors/custom":       customSensor,
+		"PUT /api/sensors/custom/{id}":   customSensor,
 
 		"PUT /api/playbook-triggers/{id}": {stored: storedBy((*store.Store).GetPlaybookTrigger)},
 		"PUT /api/patches/schedules/{id}": {stored: storedBy((*store.Store).GetPatchSchedule),
@@ -123,6 +129,9 @@ func leftOutRoutes() map[string]leftOutFields {
 		// Its headers are sealed, and stay unless the body names them.
 		"PUT /api/connect/exports/{id}": {stored: storedBy((*store.Store).GetExportConfig), except: []string{"headers"},
 			tied: map[string][]string{"destination": {"target", "webhook_style"}, "source": {"saved_question_id"}}},
+		"PUT /api/watchlists/{id}":             {stored: storedBy((*store.Store).GetWatchlist)},
+		"PUT /api/integrity/monitors/{id}":     {stored: storedBy((*store.Store).GetIntegrityMonitor)},
+		"PUT /api/integrity/labels/{id}":       {stored: storedBy((*store.Store).GetIntegrityLabel)},
 		"PUT /api/threats/{id}":                {stored: storedBy((*store.Store).GetThreatBrief)},
 		"PUT /api/backup-sources/{id}":         {stored: storedBy((*store.Store).GetBackupSource)},
 		"PUT /api/discover/surveys/{id}":       {stored: storedNetSurvey},
@@ -137,8 +146,9 @@ func leftOutRoutes() map[string]leftOutFields {
 		"PUT /api/ai/connections/{id}": {stored: storedBy((*store.Store).GetAIConnection),
 			tied: map[string][]string{"provider": {"base_url", "region", "project", "server_identity"}, "api_key": {"server_identity"}}},
 
-		"PUT /api/telemetry":       {stored: storedSetting((*Server).readTelemetrySettings), sections: true},
-		"PUT /api/deploy/settings": {stored: storedSetting((*Server).deploySettings), sections: true},
+		"PUT /api/evidence/settings": {stored: storedSetting((*Server).readEvidenceSettings)},
+		"PUT /api/telemetry":         {stored: storedSetting((*Server).readTelemetrySettings), sections: true},
+		"PUT /api/deploy/settings":   {stored: storedSetting((*Server).deploySettings), sections: true},
 		"PUT /api/backups/settings": {stored: storedSetting(func(s *Server, ctx context.Context) (BackupSettings, error) {
 			return s.backupSettings(ctx), nil
 		})},
