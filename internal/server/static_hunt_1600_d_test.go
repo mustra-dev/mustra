@@ -53,3 +53,13 @@ const send = async (m, u) => { const r = await fetch(u); if (!r.ok) throw new Er
 		}
 	}
 }
+
+// The picker lists managed endpoints only, so saving a survey dropped the
+// retired and deleted ones it also names.
+func TestEditingASurveyKeepsEndpointsThePickerLacks(t *testing.T) {
+	runPageScript(t, staticPart(t, "discover.html", "function surveyAgentOptions", "async function editSurvey")+`
+const html = surveyAgentOptions([{ agent_id: "a", hostname: "alpha", online: true, ips: [] }, { agent_id: "n", hostname: "new", online: true, ips: [] }],
+  { agent_ids: ["a", "r", "d"], agents: [{ agent_id: "a", hostname: "alpha" }, { agent_id: "r", hostname: "retired" }] });
+done([...html.matchAll(/<option value="(\w+)" (selected)?[^>]*>([^<]*)/g)].map(m => [m[1], !!m[2], m[3].trim()]));`,
+		`[["a", true, "alpha ·"], ["n", false, "new ·"], ["r", true, "retired (not managed)"], ["d", true, "d (not managed)"]]`)
+}
