@@ -4,6 +4,34 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.54.0 — Unreleased
+
+Server 1.54.0; agents stay 1.43.0. No manual step.
+
+What behaves differently afterwards:
+- **A deployment to everybody or to a group leaves out endpoints that were retired,** by hand or after more than 30 days
+  without contact. It waited for them for ever. Name one in a deployment of a published version and its job waits for its
+  return. Scheduled software actions and rollouts skip them too.
+- **Vulnerabilities, Risk and Health leave those endpoints out as well,** and they raise no new-vulnerability alerts. Their
+  own page keeps what they last reported, and what was found meanwhile is announced when they come back.
+- **Certificates lists show the first 200 rows,** with a search box that looks through all of them.
+- **Renewing a certificate, or uploading one, while a renewal of it runs answers 409.**
+
+### Fixed
+- **Large fleets: Certificates opens in under a second,** and expiry alerts take far fewer queries. With 3,000 endpoints
+  the page took 7 seconds.
+- **A managed certificate has one renewal at a time.** Two could run at once and install two certificates. A server restart
+  does not leave it locked.
+- **An endpoint removed while in network quarantine keeps its quarantine,** and can be released when its agent registers
+  again.
+- **The MCP hardening tool and the Comply scores are much faster on a large fleet,** and the tool no longer lists checks under
+  an exception as failing.
+- **A survey that an endpoint did not confirm in time ends as "no response",** not as failed, and a late answer counts the
+  endpoint as asked.
+- **The first expiry check of a large fleet no longer overruns the queue of an integration,** which dropped events.
+- Waking a group that still names a removed endpoint works with a remembered SecureOn password.
+- A removed endpoint leaves other open consoles at once.
+
 ## 1.53.0 — 2027-01-01
 
 Server 1.53.0 and agents 1.43.0. Update the server first; older agents keep working. Three columns are added to existing
