@@ -204,6 +204,14 @@ func (s *Store) ListRemoteSessions(ctx context.Context, limit int) ([]RemoteSess
 	return out, rows.Err()
 }
 
+// CountRemoteSessions is how many sessions are on record.
+func (s *Store) CountRemoteSessions(ctx context.Context) (n int, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM remote_sessions`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count remote sessions: %w", err)
+	}
+	return n, nil
+}
+
 // GetRemoteSession returns one session, or nil.
 func (s *Store) GetRemoteSession(ctx context.Context, id string) (*RemoteSession, error) {
 	r, err := scanRemoteSession(s.pool.QueryRow(ctx, `SELECT `+remoteSessionColumns+` FROM remote_sessions WHERE id = $1`, id))

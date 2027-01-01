@@ -103,9 +103,12 @@ WHERE closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.agent_id 
 	return nil
 }
 
+// ListShellSessions lists the sessions still open before the others, each
+// newest first: an open one is resumed or taken over from this list, and may
+// have been left behind many shorter ones.
 func (s *Store) ListShellSessions(ctx context.Context, limit int) ([]ShellSession, error) {
 	rows, err := s.pool.Query(ctx, shellSessionSelect+`
-ORDER BY s.opened_at DESC LIMIT $1`, limit)
+ORDER BY (s.closed_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now())) DESC, s.opened_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list shell sessions: %w", err)
 	}
@@ -119,6 +122,23 @@ ORDER BY s.opened_at DESC LIMIT $1`, limit)
 		out = append(out, sess)
 	}
 	return out, rows.Err()
+}
+
+// CountShellSessions is how many sessions are on record.
+func (s *Store) CountShellSessions(ctx context.Context) (n int, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM shell_sessions`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count shell sessions: %w", err)
+	}
+	return n, nil
+}
+
+// CountShellCommands is how many commands are on record, or how many of one
+// session.
+func (s *Store) CountShellCommands(ctx context.Context, sessionID string) (n int, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM shell_commands WHERE $1 = '' OR session_id = $1`, sessionID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count shell commands: %w", err)
+	}
+	return n, nil
 }
 
 type ShellCommand struct {
