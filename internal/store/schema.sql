@@ -2684,7 +2684,15 @@ CREATE TABLE IF NOT EXISTS cert_issuances (
 CREATE INDEX IF NOT EXISTS idx_cert_issuances_managed ON cert_issuances (managed_cert_id, issued_at DESC);
 -- Per managed certificate: one certificate may be uploaded for several
 -- endpoints, and two authorities may use the same serial number.
-DROP INDEX IF EXISTS idx_cert_issuances_ca_serial;
+-- An index of the old name stays, no longer unique: a server before 1.55.0
+-- creates its unique one only when the name is free, and could not start after
+-- a rollback once a certificate is recorded twice.
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('idx_cert_issuances_ca_serial') AND indisunique) THEN
+        DROP INDEX idx_cert_issuances_ca_serial;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_cert_issuances_ca_serial ON cert_issuances (ca, serial) WHERE serial <> '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cert_issuances_managed_cert ON cert_issuances (managed_cert_id, ca, serial, fingerprint) WHERE serial <> '';
 
 -- Enterprise application credentials (Cert Manager → App Credentials):
