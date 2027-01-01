@@ -39,6 +39,8 @@ type sbomExportEndpoint struct {
 	Components []store.SBOMComponentRow
 	OSPackages []proto.InstalledApp
 	Vulns      []store.AgentVulnRow
+	// Notes say what may be missing from an endpoint's part.
+	Notes []string
 	// Image is set when this is a container image's instead. Agent then only
 	// holds the image's distribution, and Vulns also those of OSPackages,
 	// which have no Ecosystem.
@@ -245,9 +247,24 @@ func (s *Server) sbomExportData(ctx context.Context, agents []store.AgentRecord,
 	for _, v := range vulns {
 		vulnsByAgent[v.AgentID] = append(vulnsByAgent[v.AgentID], v)
 	}
+	scans, err := s.store.ListSBOMScans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scanOf := map[string]store.SBOMScan{}
+	for _, sc := range scans {
+		scanOf[sc.AgentID] = sc
+	}
 	out := make([]sbomExportEndpoint, 0, len(agents))
 	for _, a := range agents {
-		out = append(out, sbomExportEndpoint{Agent: a, Components: byAgent[a.AgentID], OSPackages: osApps[a.AgentID], Vulns: vulnsByAgent[a.AgentID]})
+		ep := sbomExportEndpoint{Agent: a, Components: byAgent[a.AgentID], OSPackages: osApps[a.AgentID], Vulns: vulnsByAgent[a.AgentID]}
+		// Whoever reads the document takes what it does not list as not there.
+		if sc, ok := scanOf[a.AgentID]; !ok {
+			ep.Notes = append(ep.Notes, "This endpoint has not reported a component scan, so the libraries inside its applications are not listed.")
+		} else if sc.Truncated {
+			ep.Notes = append(ep.Notes, "The component scan stopped early ("+cmp.Or(sc.TruncatedReason, "a limit was reached")+"), so components may be missing.")
+		}
+		out = append(out, ep)
 	}
 	return out, nil
 }
@@ -598,6 +615,9 @@ func cdxDevice(ep sbomExportEndpoint, ref string) cdxComponent {
 	if a.Platform != "" {
 		props = append(props, cdxProperty{Name: "mustra:platform", Value: strings.TrimSpace(a.Platform + " " + a.PlatformVersion)})
 	}
+	for _, n := range ep.Notes {
+		props = append(props, cdxProperty{Name: "mustra:note", Value: n})
+	}
 	return cdxComponent{Type: "device", BOMRef: ref, Name: a.Hostname, Properties: props}
 }
 
@@ -707,6 +727,9 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 		of := spdxPackage{Name: ep.Agent.Hostname, SPDXID: devID, DownloadLocation: "NOASSERTION",
 			LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION",
 			PrimaryPackagePurpose: "DEVICE", Comment: strings.TrimSpace(fmt.Sprintf("mustra endpoint %s; %s %s %s", ep.Agent.AgentID, ep.Agent.OS, ep.Agent.Platform, ep.Agent.PlatformVersion))}
+		for _, n := range ep.Notes {
+			of.Comment += ". " + n
+		}
 		installed := "installed package (installed_apps sensor)"
 		if im := ep.Image; im != nil {
 			of.Name, of.VersionInfo, of.PrimaryPackagePurpose = im.ImageID, im.ImageID, "CONTAINER"

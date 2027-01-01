@@ -90,7 +90,7 @@ Applications bring their own libraries: a Java service ships its jars, a web app
 **Export an SBOM**
 
 1. On the endpoint's **Components** tab, or on **Vulnerabilities → Components** for the selected group or the whole fleet, choose **Export CycloneDX** or **Export SPDX**.
-2. The file includes the endpoint's OS packages as well. The CycloneDX file also carries the open findings.
+2. The file includes the endpoint's OS packages as well. The CycloneDX file also carries the open findings. Retired endpoints are left out, and an endpoint whose scan stopped early or never ran carries a note that says so.
 
 **Read component findings:** they appear in the **Vulnerabilities** table with an **SBOM** label and the ecosystem. Fix them by updating the application that bundles the library (its owner in *Part of*), not with **Deploy fix**: a patch deployment cannot replace a file inside another program. Scan again afterwards and they drop off.
 
