@@ -46,17 +46,24 @@ var appCredHTTP = &http.Client{Timeout: 30 * time.Second}
 // apiJSON makes one JSON request and decodes the answer; a non-2xx answer
 // is an error carrying the provider's own message.
 func apiJSON(ctx context.Context, method, rawURL string, header map[string]string, body any, out any) error {
+	_, err := apiJSONPage(ctx, method, rawURL, header, body, out)
+	return err
+}
+
+// apiJSONPage is apiJSON that also returns the URL of the next page, for an
+// API that names it in a Link header. It is empty on the last one.
+func apiJSONPage(ctx context.Context, method, rawURL string, header map[string]string, body any, out any) (next string, err error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return "", err
 		}
 		rd = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, rd)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -67,18 +74,28 @@ func apiJSON(ctx context.Context, method, rawURL string, header map[string]strin
 	}
 	resp, err := appCredHTTP.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("%s %s: HTTP %d %s", method, redactURL(rawURL), resp.StatusCode, safeTruncate(apiErrorText(data), 300))
+		return "", fmt.Errorf("%s %s: HTTP %d %s", method, redactURL(rawURL), resp.StatusCode, safeTruncate(apiErrorText(data), 300))
+	}
+	for _, link := range strings.Split(strings.Join(resp.Header.Values("Link"), ","), ",") {
+		if target, ok := strings.CutSuffix(strings.ReplaceAll(strings.TrimSpace(link), " ", ""), `>;rel="next"`); ok {
+			next = strings.TrimPrefix(target, "<")
+		}
 	}
 	if out != nil && len(bytes.TrimSpace(data)) > 0 {
-		return json.Unmarshal(data, out)
+		return next, json.Unmarshal(data, out)
 	}
-	return nil
+	return next, nil
 }
+
+// maxCredPages ends the reading of a list whose pages never do.
+const maxCredPages = 1000
+
+var errCredPages = errors.New("the provider's list does not end")
 
 // apiErrorText digs the message out of the error shapes these APIs use.
 func apiErrorText(data []byte) string {
@@ -271,26 +288,31 @@ func (p *entraProvider) Discover(ctx context.Context) ([]store.AppCredential, er
 	}
 	// SAML signing certificates belong to the enterprise application (the
 	// service principal); only the one in use is tracked.
-	var sps struct {
-		Value []struct {
-			ID          string     `json:"id"`
-			DisplayName string     `json:"displayName"`
-			Thumbprint  string     `json:"preferredTokenSigningKeyThumbprint"`
-			Keys        []graphKey `json:"keyCredentials"`
-		} `json:"value"`
-	}
-	if err := p.get(ctx, "/servicePrincipals?$filter=preferredSingleSignOnMode%20eq%20'saml'&$select=id,displayName,preferredTokenSigningKeyThumbprint,keyCredentials&$top=999", &sps); err != nil {
-		return nil, err
-	}
-	for _, sp := range sps.Value {
-		for _, k := range sp.Keys {
-			ck, _ := k.CustomKeyIdentifier.(string)
-			if k.Usage != "Sign" || (sp.Thumbprint != "" && !thumbMatches(ck, sp.Thumbprint)) {
-				continue
-			}
-			out = append(out, store.AppCredential{AppID: "sp:" + sp.ID, AppName: sp.DisplayName, CredType: "saml_signing",
-				ExternalID: k.KeyID, DisplayName: firstNonEmpty(k.DisplayName, "SAML signing"), ExpiresAt: parseTime(k.EndDateTime)})
+	next = "/servicePrincipals?$filter=preferredSingleSignOnMode%20eq%20'saml'&$select=id,displayName,preferredTokenSigningKeyThumbprint,keyCredentials&$top=999"
+	for next != "" {
+		var sps struct {
+			Value []struct {
+				ID          string     `json:"id"`
+				DisplayName string     `json:"displayName"`
+				Thumbprint  string     `json:"preferredTokenSigningKeyThumbprint"`
+				Keys        []graphKey `json:"keyCredentials"`
+			} `json:"value"`
+			Next string `json:"@odata.nextLink"`
 		}
+		if err := p.get(ctx, next, &sps); err != nil {
+			return nil, err
+		}
+		for _, sp := range sps.Value {
+			for _, k := range sp.Keys {
+				ck, _ := k.CustomKeyIdentifier.(string)
+				if k.Usage != "Sign" || (sp.Thumbprint != "" && !thumbMatches(ck, sp.Thumbprint)) {
+					continue
+				}
+				out = append(out, store.AppCredential{AppID: "sp:" + sp.ID, AppName: sp.DisplayName, CredType: "saml_signing",
+					ExternalID: k.KeyID, DisplayName: firstNonEmpty(k.DisplayName, "SAML signing"), ExpiresAt: parseTime(k.EndDateTime)})
+			}
+		}
+		next = strings.TrimPrefix(sps.Next, p.graphURL())
 	}
 	return out, nil
 }
@@ -428,35 +450,54 @@ func (p *authentikProvider) Test(ctx context.Context) error {
 	return p.call(ctx, "GET", "/core/users/me/", nil, nil)
 }
 
+// authentikAll reads a whole list. Authentik gives fewer entries a page than
+// asked for when its own limit is lower.
+func authentikAll[T any](ctx context.Context, p *authentikProvider, path string) ([]T, error) {
+	var out []T
+	for page, n := 1, 0; n < maxCredPages; n++ {
+		var part struct {
+			Pagination struct {
+				Next float64 `json:"next"` // 0 on the last page
+			} `json:"pagination"`
+			Results []T `json:"results"`
+		}
+		if err := p.call(ctx, "GET", fmt.Sprintf("%s?page_size=100&page=%d", path, page), nil, &part); err != nil {
+			return nil, err
+		}
+		out = append(out, part.Results...)
+		if int(part.Pagination.Next) <= page {
+			return out, nil
+		}
+		page = int(part.Pagination.Next)
+	}
+	return nil, errCredPages
+}
+
 func (p *authentikProvider) Discover(ctx context.Context) ([]store.AppCredential, error) {
 	var out []store.AppCredential
-	var oauth struct {
-		Results []struct {
-			PK         int    `json:"pk"`
-			Name       string `json:"name"`
-			ClientType string `json:"client_type"`
-		} `json:"results"`
-	}
-	if err := p.call(ctx, "GET", "/providers/oauth2/?page_size=500", nil, &oauth); err != nil {
+	oauth, err := authentikAll[struct {
+		PK         int    `json:"pk"`
+		Name       string `json:"name"`
+		ClientType string `json:"client_type"`
+	}](ctx, p, "/providers/oauth2/")
+	if err != nil {
 		return nil, err
 	}
-	for _, o := range oauth.Results {
+	for _, o := range oauth {
 		if o.ClientType == "confidential" {
 			out = append(out, store.AppCredential{AppID: fmt.Sprint(o.PK), AppName: o.Name, CredType: "client_secret",
 				ExternalID: "current", DisplayName: "OAuth client secret"})
 		}
 	}
-	var saml struct {
-		Results []struct {
-			PK        int    `json:"pk"`
-			Name      string `json:"name"`
-			SigningKP string `json:"signing_kp"`
-		} `json:"results"`
-	}
-	if err := p.call(ctx, "GET", "/providers/saml/?page_size=500", nil, &saml); err != nil {
+	saml, err := authentikAll[struct {
+		PK        int    `json:"pk"`
+		Name      string `json:"name"`
+		SigningKP string `json:"signing_kp"`
+	}](ctx, p, "/providers/saml/")
+	if err != nil {
 		return nil, err
 	}
-	for _, s := range saml.Results {
+	for _, s := range saml {
 		if s.SigningKP == "" {
 			continue
 		}
@@ -507,19 +548,14 @@ func (p *authentikProvider) Retire(ctx context.Context, c store.AppCredential, e
 	if c.CredType != "saml_signing" || externalID == "" {
 		return nil
 	}
-	// Only a key pair no provider still uses.
-	var saml struct {
-		Results []struct {
-			SigningKP string `json:"signing_kp"`
-		} `json:"results"`
-	}
-	if err := p.call(ctx, "GET", "/providers/saml/?page_size=500", nil, &saml); err != nil {
+	// Only a key pair nothing still uses. The one Authentik comes with signs
+	// for SAML and OAuth providers alike, and may be its web certificate too.
+	var users []json.RawMessage
+	if err := p.call(ctx, "GET", "/crypto/certificatekeypairs/"+url.PathEscape(externalID)+"/used_by/", nil, &users); err != nil {
 		return err
 	}
-	for _, s := range saml.Results {
-		if s.SigningKP == externalID {
-			return nil
-		}
+	if len(users) > 0 {
+		return nil
 	}
 	return p.call(ctx, "DELETE", "/crypto/certificatekeypairs/"+url.PathEscape(externalID)+"/", nil, nil)
 }
@@ -549,8 +585,22 @@ type oktaApp struct {
 
 func (p *oktaProvider) Discover(ctx context.Context) ([]store.AppCredential, error) {
 	var apps []oktaApp
-	if err := p.call(ctx, "GET", "/apps?limit=200&filter=status%20eq%20%22ACTIVE%22", nil, &apps); err != nil {
-		return nil, err
+	next := "/apps?limit=200&filter=status%20eq%20%22ACTIVE%22"
+	for n := 0; next != ""; n++ {
+		if n == maxCredPages {
+			return nil, errCredPages
+		}
+		var page []oktaApp
+		link, err := apiJSONPage(ctx, "GET", p.base+"/api/v1"+next, map[string]string{"Authorization": "SSWS " + p.token}, nil, &page)
+		if err != nil {
+			return nil, err
+		}
+		apps, next = append(apps, page...), ""
+		// Only what to ask for next is taken from the link, not where: the
+		// token is for this server.
+		if u, err := url.Parse(link); err == nil && u.RawQuery != "" {
+			next = "/apps?" + u.RawQuery
+		}
 	}
 	var out []store.AppCredential
 	for _, a := range apps {
@@ -655,6 +705,7 @@ type gcpProvider struct {
 	email   string
 	key     *rsa.PrivateKey
 	token   string
+	iamBase string // tests point it at a fake; empty means Google's
 }
 
 func newGCPProvider(project, keyJSON string) (credProvider, *store.AppCredConnection, error) {
@@ -730,24 +781,33 @@ func (p *gcpProvider) Test(ctx context.Context) error {
 }
 
 func (p *gcpProvider) Discover(ctx context.Context) ([]store.AppCredential, error) {
-	var sas struct {
-		Accounts []struct {
-			Email       string `json:"email"`
-			DisplayName string `json:"displayName"`
-		} `json:"accounts"`
+	type account struct {
+		Email       string `json:"email"`
+		DisplayName string `json:"displayName"`
 	}
-	if err := p.call(ctx, "GET", iamAPI+"projects/"+url.PathEscape(p.project)+"/serviceAccounts?pageSize=100", nil, &sas); err != nil {
-		return nil, err
+	var accounts []account
+	for n, token := 0, ""; n == 0 || token != ""; n++ {
+		if n == maxCredPages {
+			return nil, errCredPages
+		}
+		var page struct {
+			Accounts []account `json:"accounts"`
+			Next     string    `json:"nextPageToken"`
+		}
+		if err := p.call(ctx, "GET", firstNonEmpty(p.iamBase, iamAPI)+"projects/"+url.PathEscape(p.project)+"/serviceAccounts?pageSize=100&pageToken="+url.QueryEscape(token), nil, &page); err != nil {
+			return nil, err
+		}
+		accounts, token = append(accounts, page.Accounts...), page.Next
 	}
 	var out []store.AppCredential
-	for _, sa := range sas.Accounts {
+	for _, sa := range accounts {
 		var keys struct {
 			Keys []struct {
 				Name            string `json:"name"`
 				ValidBeforeTime string `json:"validBeforeTime"`
 			} `json:"keys"`
 		}
-		if err := p.call(ctx, "GET", iamAPI+"projects/-/serviceAccounts/"+url.PathEscape(sa.Email)+"/keys?keyTypes=USER_MANAGED", nil, &keys); err != nil {
+		if err := p.call(ctx, "GET", firstNonEmpty(p.iamBase, iamAPI)+"projects/-/serviceAccounts/"+url.PathEscape(sa.Email)+"/keys?keyTypes=USER_MANAGED", nil, &keys); err != nil {
 			return nil, err
 		}
 		for _, k := range keys.Keys {
