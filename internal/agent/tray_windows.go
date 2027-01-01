@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -17,7 +18,7 @@ import (
 // LocalSystem service; the helper has to draw in somebody's desktop. A
 // service cannot simply start a process there -- that is the entire point of
 // the isolation -- so the documented route is to borrow the token of whoever
-// is signed in at the console and create the process with it.
+// is signed in (signedInSession) and create the process with it.
 //
 // Two other approaches were tried on a real desktop first, and both were
 // wrong in ways worth recording:
@@ -36,10 +37,7 @@ var (
 	wtsapi32 = windows.NewLazySystemDLL("wtsapi32.dll")
 	userenv  = windows.NewLazySystemDLL("userenv.dll") // jit_windows.go
 
-	procWTSGetActiveConsoleSessionId = kernel32Tray.NewProc("WTSGetActiveConsoleSessionId")
-	procWTSQueryUserToken            = wtsapi32.NewProc("WTSQueryUserToken")
-
-	kernel32Tray = windows.NewLazySystemDLL("kernel32.dll")
+	procWTSQueryUserToken = wtsapi32.NewProc("WTSQueryUserToken")
 )
 
 const (
@@ -48,11 +46,12 @@ const (
 	trayStartupInfoDesktop   = `winsta0\default`
 )
 
-// startTrayForConsoleUser starts the tray helper as whoever is signed in at
-// the console. It is best effort in every direction: a server with nobody
-// signed in, a locked machine, a helper that was never installed -- none of
-// those are failures worth reporting, they are just "no tray right now".
-func (a *Agent) startTrayForConsoleUser() {
+// startTrayForUser starts the tray helper as whoever is signed in at the
+// console or, with nobody there, over Remote Desktop. It is best effort in
+// every direction: a server with nobody signed in, a locked machine, a helper
+// that was never installed -- none of those are failures worth reporting,
+// they are just "no tray right now".
+func (a *Agent) startTrayForUser() {
 	exe := trayPath()
 	if exe == "" {
 		return
@@ -71,16 +70,12 @@ func (a *Agent) startTrayForConsoleUser() {
 	a.logger.Info("no tray helper is polling; starting one",
 		"last_poll_age", a.tray.age().String())
 
-	sessionID, _, _ := procWTSGetActiveConsoleSessionId.Call()
-	// 0xFFFFFFFF means no session is attached to the console.
-	if sessionID == uintptr(^uint32(0)) {
+	session, token, err := signedInSession("")
+	if errors.Is(err, errNobodySignedIn) {
 		return
 	}
-
-	var token windows.Token
-	ret, _, err := procWTSQueryUserToken.Call(sessionID, uintptr(unsafe.Pointer(&token)))
-	if ret == 0 {
-		a.trayProblem(a.logger.Warn, "no console user token", err)
+	if err != nil {
+		a.trayProblem(a.logger.Warn, "no signed-in user's session", err)
 		return
 	}
 	defer token.Close()
@@ -90,7 +85,7 @@ func (a *Agent) startTrayForConsoleUser() {
 	var primary windows.Token
 	if err := windows.DuplicateTokenEx(token, windows.MAXIMUM_ALLOWED, nil,
 		windows.SecurityIdentification, windows.TokenPrimary, &primary); err != nil {
-		a.trayProblem(a.logger.Warn, "could not duplicate the console user's token", err)
+		a.trayProblem(a.logger.Warn, "could not duplicate the user's token", err)
 		return
 	}
 	defer primary.Close()
@@ -134,7 +129,7 @@ func (a *Agent) startTrayForConsoleUser() {
 	}
 	windows.CloseHandle(pi.Thread)
 	windows.CloseHandle(pi.Process)
-	a.logger.Info("tray helper started in the console session", "session", uint32(sessionID))
+	a.logger.Info("tray helper started in the user's session", "session", session.ID, "console", session.Console)
 }
 
 // trayPath is the helper beside this agent, or empty when it is not
@@ -161,7 +156,7 @@ func trayPath() string {
 // anyway -- the helper takes a named mutex and the loser exits.
 func (a *Agent) superviseTray(stop <-chan struct{}) {
 	a.installEmbeddedTray()
-	a.startTrayForConsoleUser()
+	a.startTrayForUser()
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
@@ -169,7 +164,7 @@ func (a *Agent) superviseTray(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-t.C:
-			a.startTrayForConsoleUser()
+			a.startTrayForUser()
 		}
 	}
 }
