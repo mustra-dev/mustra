@@ -1098,6 +1098,110 @@ SVCEOF
   exit 0
 fi
 
+# A local uninstaller, so removing the agent from the machine itself is a
+# documented act rather than guesswork about which files to delete. Windows
+# has had one through Add/Remove Programs; this is the same thing for the
+# platforms that do not have an equivalent. Written before the service is, so
+# that an install whose agent does not stay up can be taken off again.
+cat > "$INSTALL_DIR/uninstall.sh" <<'UNINSTALL_EOF'
+#!/bin/sh
+# Removes the mustra agent from this machine.
+set -u
+if [ "$(id -u)" -ne 0 ]; then
+  echo "run this as root" >&2
+  exit 1
+fi
+INSTALL_DIR=/opt/mustra-agent
+DATA_DIR=/var/lib/mustra-agent
+
+# The password, when the console set one.
+#
+# What this stops is the person using the machine removing the agent
+# because it is in their way. It is not a defence against an administrator
+# of this machine and could not be: whoever can run this can also stop the
+# service and delete the directory by hand. Better to say so than to imply
+# a guarantee nobody can keep.
+if [ -s "$INSTALL_DIR/uninstall.hash" ]; then
+  attempts=0
+  while :; do
+    attempts=$((attempts + 1))
+    printf "Uninstall password: " >&2
+    stty -echo 2>/dev/null || true
+    IFS= read -r password
+    stty echo 2>/dev/null || true
+    printf "\n" >&2
+    if printf '%s\n' "$password" | "$INSTALL_DIR/mustra-agent" \
+         -verify-uninstall-password "$INSTALL_DIR/uninstall.hash" 2>/dev/null; then
+      break
+    fi
+    if [ "$attempts" -ge 3 ]; then
+      echo "Uninstall cancelled." >&2
+      exit 1
+    fi
+    echo "That password is not correct." >&2
+  done
+fi
+
+# The recovery job first (internal/agent/recovery.go): left behind, it
+# would find nothing to run, but it should not outlive the agent.
+if [ "$(uname -s)" = "Darwin" ]; then
+  launchctl bootout system/com.mustra.agent.recover 2>/dev/null || true
+  rm -f /Library/LaunchDaemons/com.mustra.agent.recover.plist
+elif command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/mustra-agent-recover.timer ]; then
+  systemctl disable --now mustra-agent-recover.timer 2>/dev/null || true
+  rm -f /etc/systemd/system/mustra-agent-recover.timer /etc/systemd/system/mustra-agent-recover.service
+fi
+rm -f /etc/cron.d/mustra-agent-recover /etc/periodic/15min/mustra-agent-recover
+
+if [ "$(uname -s)" = "Darwin" ]; then
+  launchctl unload /Library/LaunchDaemons/com.mustra.agent.plist 2>/dev/null || true
+  rm -f /Library/LaunchDaemons/com.mustra.agent.plist
+  # The menu bar helper runs in the logged-in user's session, so stopping it
+  # means reaching into that session. Removing the plist alone would leave
+  # the icon sitting there until the user logged out, on a Mac that no
+  # longer has an agent behind it.
+  MENUBAR_UID="$(/usr/bin/stat -f %u /dev/console 2>/dev/null || echo 0)"
+  if [ "$MENUBAR_UID" != "0" ]; then
+    launchctl bootout "gui/$MENUBAR_UID/dev.mustra.menubar" 2>/dev/null || true
+  fi
+  rm -f /Library/LaunchAgents/dev.mustra.menubar.plist
+  rm -rf "/Library/Application Support/mustra"
+  rm -f /var/log/mustra-agent.log /tmp/mustra-menubar.log
+  rm -rf "/Applications/Mustra Self Service.app"
+elif [ "$(uname -s)" = "FreeBSD" ]; then
+  service mustra_agent onestop 2>/dev/null || true
+  rm -f /usr/local/etc/rc.d/mustra_agent /etc/rc.conf.d/mustra_agent /var/log/mustra-agent.log
+elif [ -f /etc/init.d/mustra-agent ] && command -v rc-service >/dev/null 2>&1; then
+  rc-service mustra-agent stop 2>/dev/null || true
+  rc-update del mustra-agent default 2>/dev/null || true
+  rm -f /etc/init.d/mustra-agent /var/log/mustra-agent.log
+else
+  systemctl disable --now mustra-agent 2>/dev/null || true
+  rm -f /etc/systemd/system/mustra-agent.service
+  systemctl daemon-reload 2>/dev/null || true
+fi
+# A quarantine is firewall rules, which would outlive the agent and leave this
+# machine cut off with nothing to release it. The stopped agent lifts it.
+"$INSTALL_DIR/mustra-agent" --release-quarantine "$DATA_DIR"
+if [ $? -eq 3 ]; then
+  echo "This endpoint may still be in network quarantine: its firewall rules could not be removed (see above)." >&2
+  echo "The agent is stopped, and its files were kept. Run this again once that is fixed." >&2
+  exit 1
+fi
+rm -rf "$INSTALL_DIR"
+# Files that Reveal moved to quarantine are the only copies there are.
+KEPT="$DATA_DIR/reveal-quarantine"
+if [ -n "$(ls -A "$KEPT" 2>/dev/null)" ]; then
+  find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name reveal-quarantine -exec rm -rf {} +
+  echo "Files that Reveal had put in quarantine were kept in $KEPT, readable only by root." >&2
+  echo "The .meta file beside each one says where it was. Delete the folder when you need none of them." >&2
+else
+  rm -rf "$DATA_DIR"
+fi
+echo "mustra removed. This endpoint will stop reporting to the console."
+UNINSTALL_EOF
+chmod 700 "$INSTALL_DIR/uninstall.sh"
+
 if [ "$goos" = "linux" ] && [ ! -d /run/systemd/system ] && has_openrc; then
   # supervise-daemon restarts the agent whenever it exits. That is also how
   # a self-update takes effect here: without systemd the updater asks the
@@ -1454,98 +1558,6 @@ MENUBAR_PLIST_EOF
   rmdir "/Library/Application Support/mustra" 2>/dev/null || true
 fi
 
-# A local uninstaller, so removing the agent from the machine itself is a
-# documented act rather than guesswork about which files to delete. Windows
-# has had one through Add/Remove Programs; this is the same thing for the
-# platforms that do not have an equivalent.
-cat > "$INSTALL_DIR/uninstall.sh" <<'UNINSTALL_EOF'
-#!/bin/sh
-# Removes the mustra agent from this machine.
-set -u
-if [ "$(id -u)" -ne 0 ]; then
-  echo "run this as root" >&2
-  exit 1
-fi
-INSTALL_DIR=/opt/mustra-agent
-DATA_DIR=/var/lib/mustra-agent
-
-# The password, when the console set one.
-#
-# What this stops is the person using the machine removing the agent
-# because it is in their way. It is not a defence against an administrator
-# of this machine and could not be: whoever can run this can also stop the
-# service and delete the directory by hand. Better to say so than to imply
-# a guarantee nobody can keep.
-if [ -s "$INSTALL_DIR/uninstall.hash" ]; then
-  attempts=0
-  while :; do
-    attempts=$((attempts + 1))
-    printf "Uninstall password: " >&2
-    stty -echo 2>/dev/null || true
-    IFS= read -r password
-    stty echo 2>/dev/null || true
-    printf "\n" >&2
-    if printf '%s\n' "$password" | "$INSTALL_DIR/mustra-agent" \
-         -verify-uninstall-password "$INSTALL_DIR/uninstall.hash" 2>/dev/null; then
-      break
-    fi
-    if [ "$attempts" -ge 3 ]; then
-      echo "Uninstall cancelled." >&2
-      exit 1
-    fi
-    echo "That password is not correct." >&2
-  done
-fi
-
-# The recovery job first (internal/agent/recovery.go): left behind, it
-# would find nothing to run, but it should not outlive the agent.
-if [ "$(uname -s)" = "Darwin" ]; then
-  launchctl bootout system/com.mustra.agent.recover 2>/dev/null || true
-  rm -f /Library/LaunchDaemons/com.mustra.agent.recover.plist
-elif command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/mustra-agent-recover.timer ]; then
-  systemctl disable --now mustra-agent-recover.timer 2>/dev/null || true
-  rm -f /etc/systemd/system/mustra-agent-recover.timer /etc/systemd/system/mustra-agent-recover.service
-fi
-rm -f /etc/cron.d/mustra-agent-recover /etc/periodic/15min/mustra-agent-recover
-
-if [ "$(uname -s)" = "Darwin" ]; then
-  launchctl unload /Library/LaunchDaemons/com.mustra.agent.plist 2>/dev/null || true
-  rm -f /Library/LaunchDaemons/com.mustra.agent.plist
-  # The menu bar helper runs in the logged-in user's session, so stopping it
-  # means reaching into that session. Removing the plist alone would leave
-  # the icon sitting there until the user logged out, on a Mac that no
-  # longer has an agent behind it.
-  MENUBAR_UID="$(/usr/bin/stat -f %u /dev/console 2>/dev/null || echo 0)"
-  if [ "$MENUBAR_UID" != "0" ]; then
-    launchctl bootout "gui/$MENUBAR_UID/dev.mustra.menubar" 2>/dev/null || true
-  fi
-  rm -f /Library/LaunchAgents/dev.mustra.menubar.plist
-  rm -rf "/Library/Application Support/mustra"
-  rm -rf "/Applications/Mustra Self Service.app"
-elif [ "$(uname -s)" = "FreeBSD" ]; then
-  service mustra_agent onestop 2>/dev/null || true
-  rm -f /usr/local/etc/rc.d/mustra_agent /etc/rc.conf.d/mustra_agent /var/log/mustra-agent.log
-elif [ -f /etc/init.d/mustra-agent ] && command -v rc-service >/dev/null 2>&1; then
-  rc-service mustra-agent stop 2>/dev/null || true
-  rc-update del mustra-agent default 2>/dev/null || true
-  rm -f /etc/init.d/mustra-agent /var/log/mustra-agent.log
-else
-  systemctl disable --now mustra-agent 2>/dev/null || true
-  rm -f /etc/systemd/system/mustra-agent.service
-  systemctl daemon-reload 2>/dev/null || true
-fi
-# A quarantine is firewall rules, which would outlive the agent and leave this
-# machine cut off with nothing to release it. The stopped agent lifts it.
-"$INSTALL_DIR/mustra-agent" --release-quarantine "$DATA_DIR"
-if [ $? -eq 3 ]; then
-  echo "This endpoint may still be in network quarantine: its firewall rules could not be removed (see above)." >&2
-  echo "The agent is stopped, and its files were kept. Run this again once that is fixed." >&2
-  exit 1
-fi
-rm -rf "$INSTALL_DIR" "$DATA_DIR"
-echo "mustra removed. This endpoint will stop reporting to the console."
-UNINSTALL_EOF
-chmod 700 "$INSTALL_DIR/uninstall.sh"
 # FreeBSD and Alpine come without sudo.
 if command -v sudo >/dev/null 2>&1; then
   echo "To remove mustra from this machine: sudo $INSTALL_DIR/uninstall.sh"
@@ -2084,9 +2096,16 @@ if ($LASTEXITCODE -eq 3) {
 foreach ($name in @("MUSTRA_NATS_USER", "MUSTRA_NATS_PASSWORD", "MUSTRA_NATS_CA")) {
   [Environment]::SetEnvironmentVariable($name, $null, "Machine")
 }
+# Files that Reveal moved to quarantine are the only copies there are.
+$data = @("C:\ProgramData\mustra-agent")
+$kept = "C:\ProgramData\mustra-agent\reveal-quarantine"
+if (Get-ChildItem $kept -Force -ErrorAction SilentlyContinue) {
+  $data = @(Get-ChildItem "C:\ProgramData\mustra-agent" -Force | Where-Object { $_.Name -ne "reveal-quarantine" } | ForEach-Object { $_.FullName })
+  Write-Host "Files that Reveal had put in quarantine were kept in $kept, readable only by administrators."
+  Write-Host "The .meta file beside each one says where it was. Delete the folder when you need none of them."
+}
 foreach ($path in @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Mustra", "$env:PUBLIC\Desktop\Mustra Self Service.lnk",
-                    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MustraAgent", "C:\Program Files\mustra-agent",
-                    "C:\ProgramData\mustra-agent")) {
+                    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MustraAgent", "C:\Program Files\mustra-agent") + $data) {
   if (Test-Path $path) {
     Remove-Item -Recurse -Force $path -ErrorAction SilentlyContinue
     if (Test-Path $path) { $failures += $path }

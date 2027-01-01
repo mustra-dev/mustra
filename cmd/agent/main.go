@@ -100,6 +100,7 @@ func main() {
 	}
 
 	if *releaseQuar != "" {
+		agent.UnregisterBrowserHost()
 		released, warning, err := agent.ReleaseQuarantineForUninstall(*releaseQuar)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

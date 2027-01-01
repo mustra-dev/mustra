@@ -182,3 +182,90 @@ func TestInstallShKeepsFlagsSetOnTheHost(t *testing.T) {
 		t.Error("install.ps1 does not carry the flags")
 	}
 }
+
+// runUninstallSh runs uninstall.sh against a directory that stands for the
+// machine, and returns its output and what is left of the data directory.
+func runUninstallSh(t *testing.T, osName string, files ...string) (out string, left []string) {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	script := renderInstallSh(t)
+	start, end := strings.Index(script, "<<'UNINSTALL_EOF'\n"), strings.Index(script, "\nUNINSTALL_EOF\n")
+	if start < 0 || end < start {
+		t.Fatal("install.sh writes no uninstaller")
+	}
+	root := t.TempDir()
+	part := strings.NewReplacer("=/opt/", "="+root+"/opt/", "=/var/lib/", "="+root+"/var/lib/", " /etc/", " "+root+"/etc/", " /var/log/", " "+root+"/var/log/",
+		" /Library/", " "+root+"/Library/", `"/Library/`, `"`+root+"/Library/", `"/Applications/`, `"`+root+"/Applications/",
+		" /tmp/", " "+root+"/tmp/", "/usr/bin/stat", "true").Replace(script[start+len("<<'UNINSTALL_EOF'\n") : end])
+	for _, f := range append(files, "opt/mustra-agent/mustra-agent") {
+		p := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nothing := "#!/bin/sh\nexit 0\n"
+	fakes := writeFakes(t, map[string]string{"id": "#!/bin/sh\necho 0\n", "uname": "#!/bin/sh\necho " + osName + "\n",
+		"systemctl": nothing, "launchctl": nothing, "rc-service": nothing, "rc-update": nothing, "service": nothing})
+	cmd := exec.Command(sh, "-c", part)
+	cmd.Env = append(os.Environ(), "PATH="+fakes+":"+os.Getenv("PATH"))
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(root, p)
+			left = append(left, rel)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw), left
+}
+
+// Reveal's quarantine is in the agent's data directory, and holds the only copy
+// of what was moved there. Uninstalling deleted people's files with the agent.
+func TestUninstallShKeepsFilesInRevealQuarantine(t *testing.T) {
+	const vault = "var/lib/mustra-agent/reveal-quarantine/"
+	out, left := runUninstallSh(t, "Linux", "var/lib/mustra-agent/mustra-agent.db", "var/lib/mustra-agent/.hidden", vault+"abc", vault+"abc.meta")
+	if strings.Join(left, " ") != vault+"abc "+vault+"abc.meta" || !strings.Contains(out, "reveal-quarantine") {
+		t.Errorf("left %v\n%s", left, out)
+	}
+	out, left = runUninstallSh(t, "Linux", "var/lib/mustra-agent/mustra-agent.db")
+	if len(left) != 0 || strings.Contains(out, "quarantine") {
+		t.Errorf("nothing in quarantine: left %v\n%s", left, out)
+	}
+	ps := renderInstallPs1(t)
+	if keep, remove := strings.Index(ps, `$_.Name -ne "reveal-quarantine"`), strings.Index(ps, `+ $data) {`); keep < 0 || remove < keep {
+		t.Error("uninstall.ps1 deletes the files in quarantine")
+	}
+}
+
+func TestUninstallShRemovesTheLogOnAMac(t *testing.T) {
+	if _, left := runUninstallSh(t, "Darwin", "var/log/mustra-agent.log", "Library/LaunchDaemons/com.mustra.agent.plist"); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+// An agent that does not stay up ends the install with an error, and there was
+// no uninstaller yet to take its service off the machine again.
+func TestInstallShWritesTheUninstallerBeforeTheService(t *testing.T) {
+	script := renderInstallSh(t)
+	uninstaller := strings.Index(script, `chmod 700 "$INSTALL_DIR/uninstall.sh"`)
+	for _, service := range []string{"cat > /etc/init.d/mustra-agent", "cat > /etc/systemd/system/mustra-agent.service", "cat > /usr/local/etc/rc.d/mustra_agent", `cat > "$PLIST"`} {
+		if i := strings.Index(script, service); i < 0 || uninstaller < 0 || i < uninstaller {
+			t.Errorf("%q comes before the uninstaller", service)
+		}
+	}
+	if supervised := strings.Index(script, `if [ "${MUSTRA_NO_SERVICE:-}" = 1 ]; then`); supervised < 0 || supervised > uninstaller {
+		t.Error("the Home Assistant add-on would get an uninstaller that does not fit it")
+	}
+}

@@ -298,8 +298,8 @@ func TestUninstallersLiftAQuarantineFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct{ script, stop, remove string }{
-		"uninstall.sh":  {renderInstallSh(t), "systemctl disable --now mustra-agent 2>", `rm -rf "$INSTALL_DIR" "$DATA_DIR"`},
-		"uninstall.ps1": {ps.String(), "sc.exe delete mustra-agent", `"C:\ProgramData\mustra-agent")) {`},
+		"uninstall.sh":  {renderInstallSh(t), "systemctl disable --now mustra-agent 2>", "\nrm -rf \"$INSTALL_DIR\""},
+		"uninstall.ps1": {ps.String(), "sc.exe delete mustra-agent", `"C:\Program Files\mustra-agent") + $data) {`},
 	} {
 		lift := strings.Index(c.script, "--release-quarantine")
 		stop, remove := strings.LastIndex(c.script, c.stop), strings.LastIndex(c.script, c.remove)
