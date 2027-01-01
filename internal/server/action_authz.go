@@ -60,8 +60,11 @@ type endpointAction struct {
 	// editing, stopping or deleting one is a decision over those endpoints
 	// too. Checked against management rights only, so that an action group
 	// never keeps alive what it has come to forbid.
-	Stored  func(ctx context.Context) ([]string, error)
-	Content []contentRef
+	Stored func(ctx context.Context) ([]string, error)
+	// StoredAs begins the refusal over Stored, for a record that reaches
+	// endpoints only through what uses it: "… already use it on".
+	StoredAs string
+	Content  []contentRef
 	// Approval, when set, parks the operation if a policy covers it. The
 	// Handler key must be in s.replayable().
 	Approval *approvalRef

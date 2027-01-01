@@ -118,6 +118,7 @@
     </div>
 
     <div class="fact-strip" id="fact-strip"></div>
+    <p class="hint" id="ep-outside" hidden>This endpoint is outside your management rights: you can look at it, but not act on it. <a href="/access">What you may act on</a></p>
     <div id="ep-stalled" hidden></div>
     <div id="ep-quarantine" role="status" aria-live="polite" hidden></div>
     <div id="ep-wake-last" class="ep-wake-last" hidden></div>
@@ -139,6 +140,7 @@ let remoteCfg = { enabled: false };
 // shadowing can work here. null until known, or for older agents.
 let shadowReadiness = null;
 let canKill = false;
+let canAttributes = false;
 // Network quarantine: threats.quarantine changes it, anyone signed in reads
 // it. quarantine is the endpoint's state from /api/agents/{id}/quarantine,
 // null when it has never been quarantined.
@@ -173,11 +175,24 @@ const TABS = [
   { id: "risk", label: "Risk & Compliance" },
 ];
 
-document.addEventListener("mustra:user", (e) => {
-  const perms = (e.detail && e.detail.permissions) || [];
+// Whether the viewer's roles are limited to computer groups this endpoint is
+// not in. Unknown counts as no: the server refuses what it must.
+async function outsideMyRights(user) {
+  if (!user || user.is_admin) return false;
+  const r = await fetch("/api/access/me").catch(() => null);
+  if (!r || !r.ok) return false;
+  const me = await r.json();
+  return !me.unrestricted && !(me.agent_ids || []).includes(agentId);
+}
+
+document.addEventListener("mustra:user", async (e) => {
+  const outside = await outsideMyRights(e.detail);
+  document.getElementById("ep-outside").hidden = !outside;
+  const perms = (!outside && e.detail && e.detail.permissions) || [];
   const admin = !!(e.detail && e.detail.is_admin);
   canPatch = admin || perms.includes("patches.manage");
   canKill = admin || perms.includes("deploy.manage");
+  canAttributes = admin || perms.includes("groups.manage");
   canQuarantine = admin || perms.includes("threats.quarantine");
   canWake = admin || perms.includes("endpoints.wake");
   canCollect = admin || perms.includes("threats.collect");
@@ -185,10 +200,10 @@ document.addEventListener("mustra:user", (e) => {
   renderQuarantine();
   fetch("/api/remote/config").then(r => r.ok ? r.json() : null).then(c => { if (c) { remoteCfg = c; renderActions(); } });
   if (canKill) loadShadowReadiness();
-  // The user arrives after the first paint, so a Processes tab drawn before
-  // then has no kill column. Redraw it rather than leave the operator
-  // wondering why the button is missing.
-  if (agent && currentTab() === "processes") renderTabContent("processes");
+  // The user arrives after the first paint, so a tab with buttons drawn
+  // before then lacks them. Redraw it rather than leave the operator
+  // wondering why they are missing.
+  if (agent && ["overview", "attributes", "sbom", "processes"].includes(currentTab())) renderTabContent(currentTab());
 });
 
 // Reported by the agent in its facts; only a file on the endpoint sets it.
@@ -298,14 +313,14 @@ function renderFactStrip() {
   `).join("");
 }
 
+// Removing the row takes what its route takes. This removes the entry, never
+// the agent.
+const removeButton = (may, cls) => may ? `<button id="ep-forget" class="${escapeHtml(cls)}">Remove from inventory</button>` : "";
+
 function renderActions() {
   if (!agent) return;
   const btnClass = "u-w-auto u-p-7-14 u-fs-12_5";
-  // Offered to anyone who can act on endpoints, because the row is
-  // bookkeeping: this removes the entry, never the agent.
-  const forget = (canPatch
-    ? `<button id="ep-forget" class="${btnClass}">Remove from inventory</button>`
-    : "")
+  const forget = removeButton(canKill, btnClass)
     // Cutting off a machine that may be compromised: same permission as
     // the route (deploy.manage).
     + (canKill ? ` <button id="ep-revoke" class="danger ${btnClass}">Revoke credential</button>` : "");
@@ -845,9 +860,7 @@ async function renderOverview(el) {
           ["Primary user", d.user_upn || "—"],
           ["Last sign-in", d.last_sign_in ? fmtAgo(d.last_sign_in) : "—"],
         ])}
-        ${d.intune_id ? `<div class="row-actions u-mt-8">
-          <button class="secondary u-w-auto" data-intune="sync">Intune sync</button>
-          <button class="secondary u-w-auto" data-intune="restart">Restart via Intune</button></div>` : ""}
+        ${/* safe-html: fixed markup */ intuneButtons(d, canKill)}
       </div>`).join("");
   // Apple MDM: the same Mac enrolled in mustra's own MDM (linked by serial
   // number), with what it last reported and a way to its commands.
@@ -1813,6 +1826,11 @@ async function renderPosture(el) {
 }
 
 
+// Both start something on the endpoint, which takes deploy.manage.
+const intuneButtons = (d, may) => d.intune_id && may ? `<div class="row-actions u-mt-8">
+          <button class="secondary u-w-auto" data-intune="sync">Intune sync</button>
+          <button class="secondary u-w-auto" data-intune="restart">Restart via Intune</button></div>` : "";
+
 // ---- attributes ----------------------------------------------------------
 // What an operator knows about this endpoint that no sensor reports. Each
 // attribute is also a targeting key, so what is set here is what a
@@ -1828,22 +1846,23 @@ async function renderAttributes(el) {
       and a report column like <code>attr_owner</code>.</p></div>`;
     return;
   }
+  const off = canAttributes ? "" : " disabled";
   const field = a => {
     const v = values[a.id] || "";
     if (a.kind === "select") {
       // A value whose option was removed since stays the value until
       // somebody picks another.
       const options = a.options || [], gone = v && !options.includes(v);
-      return `<select data-attr="${escapeHtml(a.id)}"><option value=""></option>${gone ? `<option value="${escapeHtml(v)}" selected>${escapeHtml(v)} (no longer an option)</option>` : ""}${options
+      return `<select data-attr="${escapeHtml(a.id)}"${off}><option value=""></option>${gone ? `<option value="${escapeHtml(v)}" selected>${escapeHtml(v)} (no longer an option)</option>` : ""}${options
         .map(o => `<option value="${escapeHtml(o)}" ${o === v ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select>`;
     }
     if (a.kind === "boolean") {
-      return `<select data-attr="${escapeHtml(a.id)}"><option value=""></option>
+      return `<select data-attr="${escapeHtml(a.id)}"${off}><option value=""></option>
         <option value="true" ${v === "true" ? "selected" : ""}>true</option>
         <option value="false" ${v === "false" ? "selected" : ""}>false</option></select>`;
     }
     const type = a.kind === "number" ? "number" : a.kind === "date" ? "date" : "text";
-    return `<input type="${type}" data-attr="${escapeHtml(a.id)}" value="${escapeHtml(v)}">`;
+    return `<input type="${type}" data-attr="${escapeHtml(a.id)}" value="${escapeHtml(v)}"${off}>`;
   };
   el.innerHTML = `<div class="panel">
     <div class="panel-header"><h2>Attributes</h2><span class="scan-status" id="at-status"></span></div>
@@ -1852,8 +1871,9 @@ async function renderAttributes(el) {
       ${attrs.map(a => `<div class="field"><label>${escapeHtml(a.label)} <code class="u-fs-meta">attr.${escapeHtml(a.name)}</code></label>
         ${field(a)}${a.description ? `<span class="hint u-m-3-0-0 u-d-block">${escapeHtml(a.description)}</span>` : ""}</div>`).join("")}
     </div>
-    <button class="tiny go" id="at-save">Save attributes</button>
+    ${canAttributes ? '<button class="tiny go" id="at-save">Save attributes</button>' : '<p class="hint">Changing them needs the <b>Manage computer groups</b> permission.</p>'}
   </div>`;
+  if (!canAttributes) return;
   const fields = [...el.querySelectorAll("[data-attr]")];
   fields.forEach(f => { f.dataset.was = f.value; });
   el.querySelector("#at-save").addEventListener("click", async () => {

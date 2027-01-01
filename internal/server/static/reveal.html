@@ -219,7 +219,7 @@
 <script src="/static/app.js"></script>
 <script>
 let patterns = [], rules = [], groups = [], agents = [], templates = [], patternNames = {};
-let editing = null;
+let editing = null, savingRule = null;
 
 document.addEventListener("mustra:user", async (e) => {
   initModuleSections([
@@ -410,15 +410,28 @@ function readRule() {
   };
 }
 async function saveRule() {
+  const rule = editing;
+  if (rule && savingRule === rule) return null; // pressed twice: a new rule would exist twice
+  savingRule = rule;
+  try { return await sendRule(rule); } finally { if (savingRule === rule) savingRule = null; }
+}
+async function sendRule(rule) {
   const st = document.getElementById("rule-editor-status");
   st.textContent = "saving…";
   const resp = await fetch("/api/reveal/rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(readRule()) });
-  if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return null; }
+  if (!resp.ok) {
+    const why = (await resp.text()).trim();
+    if (editing === rule) st.innerHTML = `<span class="u-c-off">${escapeHtml(why)}</span>`;
+    else showToast("Rule not saved: " + why, "error");
+    return null;
+  }
   const saved = await resp.json();
+  loadRules();
+  // Another rule was opened meanwhile: the form is that one's.
+  if (editing !== rule) return saved;
   editing = saved;
   document.getElementById("rl-delete").hidden = false;
   st.innerHTML = '<span class="u-c-ok">saved</span>';
-  loadRules();
   return saved;
 }
 document.getElementById("rl-save").addEventListener("click", saveRule);
@@ -605,7 +618,7 @@ document.getElementById("qs-kind").addEventListener("change", e => {
   document.getElementById("qs-query").placeholder = hash ? "64 hexadecimal digits" : "an account number, a project codename, a hostname…";
 });
 document.getElementById("qs-max").addEventListener("change", e => { document.getElementById("qs-max-note").hidden = e.target.value === "8"; });
-document.getElementById("qs-go").addEventListener("click", async () => {
+onClickOnce(document.getElementById("qs-go"), async () => {
   const st = document.getElementById("search-status");
   const kind = document.getElementById("qs-kind").value;
   const body = { query: document.getElementById("qs-query").value, regex: kind === "regex", hash: kind === "hash",
@@ -629,10 +642,12 @@ document.getElementById("qs-go").addEventListener("click", async () => {
   pollQuick();
 });
 async function pollQuick() {
-  if (!quickRule) return;
-  const [sr, rr] = await Promise.all([fetch(`/api/reveal/scans?rule=${encodeURIComponent(quickRule)}`), fetch(`/api/reveal/results?rule=${encodeURIComponent(quickRule)}`)]);
+  const rule = quickRule;
+  if (!rule) return;
+  const [sr, rr] = await Promise.all([fetch(`/api/reveal/scans?rule=${encodeURIComponent(rule)}`), fetch(`/api/reveal/results?rule=${encodeURIComponent(rule)}`)]);
   if (!sr.ok || !rr.ok) return;
   const scans = (await sr.json()).scans || [], found = await rr.json(), rows = found.matches || [];
+  if (rule !== quickRule) return; // a new search was started meanwhile
   const done = scans.filter(s => s.finished_at).length, failed = scans.filter(s => s.error).length;
   document.getElementById("qs-progress").innerHTML = `${escapeHtml(done)} of ${escapeHtml(scans.length)} endpoint(s) reported${failed ? `, ${escapeHtml(failed)} could not run it` : ""} · ${escapeHtml(foundOf(rows.length, rows.length, found.total || 0))}`;
   document.getElementById("qs-body").innerHTML = rows.length === 0 ? `<tr><td class="empty" colspan="5">${done === scans.length && scans.length ? "nothing matched" : "waiting for endpoints…"}</td></tr>`
@@ -662,7 +677,7 @@ setInterval(() => { if (document.hidden) return; if (location.hash === "#scans")
 
 
 // ---- rule sets -----------------------------------------------------------
-let ruleSets = [], setRules = [], editingSet = null;
+let ruleSets = [], setRules = [], editingSet = null, setTurn = 0;
 async function loadRuleSets() {
   const r = await fetch("/api/reveal/rule-sets");
   if (!r.ok) { document.getElementById("rs-body").innerHTML = '<tr><td class="empty" colspan="6">could not load</td></tr>'; return; }
@@ -685,6 +700,7 @@ async function loadRuleSets() {
   document.querySelectorAll("[data-rsedit]").forEach(b => b.addEventListener("click", () => openRuleSet(ruleSets.find(x => x.id === b.dataset.rsedit))));
 }
 function openRuleSet(x) {
+  setTurn++; // an answer to an earlier save is not about this one
   editingSet = x ? x.id : null;
   document.getElementById("rs-editor").hidden = false;
   document.getElementById("rs-editor-title").textContent = x ? `Edit ${x.name}` : "New rule set";
@@ -699,7 +715,8 @@ function openRuleSet(x) {
 }
 document.getElementById("rs-new").addEventListener("click", () => openRuleSet(null));
 document.getElementById("rs-cancel").addEventListener("click", () => { document.getElementById("rs-editor").hidden = true; });
-document.getElementById("rs-save").addEventListener("click", async () => {
+onClickOnce(document.getElementById("rs-save"), async () => {
+  const turn = setTurn;
   const body = { name: document.getElementById("rs-name").value, regime: document.getElementById("rs-regime").value,
     description: document.getElementById("rs-desc").value, enabled: document.getElementById("rs-enabled").checked,
     rule_ids: Array.from(document.getElementById("rs-rules").selectedOptions).map(o => o.value),
@@ -707,9 +724,19 @@ document.getElementById("rs-save").addEventListener("click", async () => {
   const r = await fetch(editingSet ? `/api/reveal/rule-sets/${encodeURIComponent(editingSet)}` : "/api/reveal/rule-sets",
     { method: editingSet ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const msg = document.getElementById("rs-msg");
-  if (!r.ok) { msg.textContent = await r.text(); return; }
+  if (!r.ok) {
+    const why = (await r.text()).trim();
+    if (turn === setTurn) msg.textContent = why; else showToast(`${body.name}: ${why}`, "error");
+    return;
+  }
   const d = await r.json();
-  msg.textContent = `Saved. ${d.rules_updated} rule(s) took this set's targeting and state.`;
+  if (turn === setTurn) {
+    // From now on the form edits this set: saving again must not add one.
+    editingSet = d.rule_set.id;
+    document.getElementById("rs-editor-title").textContent = `Edit ${d.rule_set.name}`;
+    document.getElementById("rs-delete").hidden = false;
+    msg.textContent = `Saved. ${d.rules_updated} rule(s) took this set's targeting and state.`;
+  }
   loadRuleSets();
   if (typeof loadRules === "function") loadRules();
 });

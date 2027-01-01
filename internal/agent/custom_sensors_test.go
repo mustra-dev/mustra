@@ -86,7 +86,7 @@ func TestPSQuote(t *testing.T) {
 // An edited sensor ran again only when its old interval had passed, up to a
 // day later, and had no data until then.
 func TestCustomSensorRunsAgainWhenEdited(t *testing.T) {
-	ran := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	ran := markClock()
 	last := customSensorRun{at: ran, revision: "one"}
 	for name, c := range map[string]struct {
 		def   proto.CustomSensorDef
@@ -99,7 +99,7 @@ func TestCustomSensorRunsAgainWhenEdited(t *testing.T) {
 		"no interval, too early":  {proto.CustomSensorDef{Revision: "one"}, 14 * time.Minute, false},
 		"no interval, default up": {proto.CustomSensorDef{Revision: "one"}, 15 * time.Minute, true},
 	} {
-		if got := last.due(c.def, ran.Add(c.after)); got != c.want {
+		if got := last.due(c.def, later(ran, c.after, c.after)); got != c.want {
 			t.Errorf("%s: due = %v, want %v", name, got, c.want)
 		}
 	}

@@ -1052,6 +1052,7 @@ document.getElementById("sensor-list").addEventListener("click", event => {
   document.getElementById('custom-editor-title').textContent = `Clone of ${template.name}`;
   csChanged();
   csSetStatus('Unsaved clone. Review the example, test it, and enable it when ready.');
+  csShowEditor(true);
   location.hash = 'custom';
   requestAnimationFrame(() => document.getElementById('cs-form').scrollIntoView({block:'start'}));
 });

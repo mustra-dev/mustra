@@ -232,20 +232,7 @@ func pushAgentViaSSH(ctx context.Context, target string, cred *vault.Decrypted, 
 		if err := installShTemplate.Execute(&script, data); err != nil {
 			return "", fmt.Errorf("render install script: %w", err)
 		}
-		// Only reach for sudo if we're not already root — many minimal
-		// hosts (small servers, containers) don't even have sudo installed,
-		// and root over SSH doesn't need it.
-		// FreeBSD has neither bash nor sudo unless they were installed;
-		// the script is POSIX sh.
-		shell := "bash -s"
-		if osKind == "freebsd" {
-			shell = "sh -s"
-		}
-		if cred.Username == "root" {
-			cmd = shell
-		} else {
-			cmd = "sudo " + shell
-		}
+		cmd = unixPushCommand(cred.Username)
 	case "windows":
 		if err := installPs1Template.Execute(&script, data); err != nil {
 			return "", fmt.Errorf("render install script: %w", err)
@@ -287,6 +274,21 @@ func pushAgentViaSSH(ctx context.Context, target string, cred *vault.Decrypted, 
 		return transcript, fmt.Errorf("install script failed on %s (%s): %w", target, osKind, err)
 	}
 	return outBuf.String(), nil
+}
+
+// unixPushCommand runs the script it is given on stdin. Alpine and FreeBSD have
+// no bash unless it was installed, and their sh runs the script; the sh of
+// Debian and Ubuntu does not know pipefail, but they always have bash.
+//
+// Only reach for sudo if we're not already root — many minimal hosts (small
+// servers, containers) don't even have sudo installed, and root over SSH
+// doesn't need it.
+func unixPushCommand(user string) string {
+	cmd := `sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -s; else exec sh -s; fi'`
+	if user != "root" {
+		cmd = "sudo " + cmd
+	}
+	return cmd
 }
 
 // windowsPushCommand runs the script it is given on stdin, as base64 so that

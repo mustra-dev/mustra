@@ -161,16 +161,19 @@ const settingWebhookAllowedHosts = "connect.webhook_allowed_hosts"
 // webhookAllowedHosts is the admin-maintained list of hosts a webhook may
 // reach although they are internal. MUSTRA_WEBHOOK_ALLOWED_HOSTS adds to it.
 func (s *Server) webhookAllowedHosts(ctx context.Context) map[string]bool {
+	stored := ""
+	if s.store != nil {
+		stored, _ = s.store.GetSetting(ctx, settingWebhookAllowedHosts)
+	}
+	return webhookHostSet(stored)
+}
+
+// webhookHostSet is the hosts of a stored list and of the environment's.
+func webhookHostSet(stored string) map[string]bool {
 	out := map[string]bool{}
-	add := func(v string) {
+	for _, v := range []string{os.Getenv("MUSTRA_WEBHOOK_ALLOWED_HOSTS"), stored} {
 		for _, h := range auth.SplitList(v) {
 			out[strings.ToLower(strings.TrimSuffix(h, "."))] = true
-		}
-	}
-	add(os.Getenv("MUSTRA_WEBHOOK_ALLOWED_HOSTS"))
-	if s.store != nil {
-		if v, err := s.store.GetSetting(ctx, settingWebhookAllowedHosts); err == nil {
-			add(v)
 		}
 	}
 	return out

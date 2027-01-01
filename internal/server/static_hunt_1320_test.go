@@ -34,7 +34,7 @@ func TestSavesAreConfirmed(t *testing.T) {
 	const page = `
 const toasts = [], showToast = (m, k) => toasts.push([m, k]), els = {};
 const document = { querySelectorAll: () => [], querySelector: () => null, getElementById: id => els[id] ||= { value: "x", dataset: {}, selectedOptions: [{ dataset: {} }], checked: true, focus() {}, addEventListener(_, f) { this.click = f; } } };
-let editing = null, draft = [{}]; const load = async () => {}; let status = 200;
+let editing = null, savingReport = false, draft = [{}]; const load = async () => {}; let status = 200;
 global.fetch = async () => answer(status, status === 200 ? "{}" : "a name is needed");
 `
 	const reset = `const resetEditor = () => { document.getElementById("f-status").textContent = ""; };
@@ -46,7 +46,7 @@ global.fetch = async () => answer(status, status === 200 ? "{}" : "a name is nee
 	runPageScript(t, page+reset+staticPart(t, "reports.html", "async function saveReport", "async function runReport")+
 		`const line = "f-status", save = () => saveReport(false);`+ends, `["[[\"Report saved\",\"ok\"]]", 1, "a name is needed"]`)
 	runPageScript(t, page+`let editingMachine = null; const readVars = () => ({}), fillVars = () => {}, loadMachines = async () => {};
-`+staticPart(t, "provisioning.html", "async function send(", "async function loadAll")+staticPart(t, "provisioning.html", "function openMachine(m)", "// --- installs")+
+`+staticPart(t, "provisioning.html", "async function send(", "async function loadAll")+onClickOnceJS(t)+staticPart(t, "provisioning.html", "let machineTurn", "// --- installs")+
 		`const line = "m-status", save = () => document.getElementById("m-save").click();`+ends, `["[[\"Machine saved\",\"ok\"]]", 1, "not saved: a name is needed"]`)
 }
 

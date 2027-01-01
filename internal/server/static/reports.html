@@ -185,6 +185,7 @@ let loadFailed = ""; // why the lists are empty, when it is not that there is no
 let sources = [];
 let questions = [];
 let editing = null;
+let savingReport = false;
 let draft = [];
 let canManage = false;
 let me = null;
@@ -560,6 +561,13 @@ function resetEditor() {
 }
 
 async function saveReport(sendNow) {
+  if (savingReport) return; // pressed twice: a new report would exist twice
+  savingReport = true;
+  try { await sendReport(sendNow); } finally { savingReport = false; }
+}
+
+async function sendReport(sendNow) {
+  const was = editing;
   const status = document.getElementById("f-status");
   const kind = document.getElementById("f-schedule").value;
   const body = {
@@ -583,10 +591,15 @@ async function saveReport(sendNow) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     const text = await resp.text();
-    if (!resp.ok) { status.textContent = text.trim(); return; }
+    // Another report was opened meanwhile: the form is that one's.
+    const open = editing === was;
+    if (!resp.ok) {
+      if (open) status.textContent = text.trim(); else showToast(`${body.name}: ${text.trim()}`, "error");
+      return;
+    }
     let saved = null;
     try { saved = JSON.parse(text); saved = saved.report || saved; } catch (e) {}
-    resetEditor();
+    if (open) resetEditor();
     showToast("Report saved", "ok");
     await load();
     if (sendNow && saved && saved.id) {

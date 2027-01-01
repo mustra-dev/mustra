@@ -454,6 +454,89 @@ func (s *Server) checkQuestionSensors(ctx context.Context, q store.SavedQuestion
 	return s.checkSensorFields(ctx, bare, append(leaves, vf.all...))
 }
 
+// checkQuestionFields refuses a field nothing answers to: a typo in a saved
+// question would quietly match no endpoint in every report, export and
+// dashboard that asks it. kept are the fields the stored question has; they
+// stay allowed, so one whose sensor was deleted can still be renamed.
+func (s *Server) checkQuestionFields(ctx context.Context, get []string, where []groups.Rule, kept map[string]bool) error {
+	specs, err := s.questionFields(ctx)
+	if err != nil {
+		return err
+	}
+	for f := range questionFieldNames(get, where) {
+		sensor, key, dotted := strings.Cut(f, ".")
+		if kept[f] || slices.ContainsFunc(specs, func(x groups.FieldSpec) bool { return x.Field == f }) {
+			continue
+		}
+		if dotted && (groups.Rule{Field: f, Op: groups.OpExists}).ValidateQuestion() == nil {
+			// Attributes are made and deleted freely, and every sensor has a
+			// count and its _status fields.
+			if sensor == "attr" || key == "count" || strings.HasPrefix(key, "_") {
+				continue
+			}
+			// The catalog lists the useful properties, not every one.
+			reported, err := s.sensorReports(ctx, sensor, f, key)
+			if err != nil {
+				return err
+			}
+			if reported {
+				continue
+			}
+		}
+		return httpError{http.StatusBadRequest, "no such field: " + f}
+	}
+	return nil
+}
+
+// questionFieldNames are the fields a question reads, same_row conditions
+// included. where is flat (groups.ExpandGroups).
+func questionFieldNames(get []string, where []groups.Rule) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range get {
+		out[f] = true
+	}
+	for _, r := range where {
+		if r.Op != "same_row" {
+			out[r.Field] = true
+			continue
+		}
+		var children []groups.Rule
+		_ = json.Unmarshal([]byte(r.Value), &children)
+		for _, c := range children {
+			out[c.Field] = true
+		}
+	}
+	return out
+}
+
+// sensorReports is whether any endpoint's cached sensor has the property.
+func (s *Server) sensorReports(ctx context.Context, sensor, field, key string) (bool, error) {
+	devices, _, err := s.devicesForMatching(ctx, groups.FieldsRead(nil, field))
+	if err != nil {
+		return false, err
+	}
+	for _, d := range devices {
+		for _, row := range d.Sensors[sensor] {
+			if _, ok := row[key]; ok {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// savedQuestionFields are the fields a stored question reads.
+func savedQuestionFields(q *store.SavedQuestion) map[string]bool {
+	if q == nil {
+		return nil
+	}
+	var where []groups.Rule
+	_ = json.Unmarshal(q.Where, &where)
+	leaves, _ := groups.ExpandGroups(where)
+	bare, vf, _ := parseGetFilters(q.Get)
+	return questionFieldNames(bare, append(leaves, vf.all...))
+}
+
 func (s *Server) handleSaveQuestion(w http.ResponseWriter, r *http.Request) {
 	var body store.SavedQuestion
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -513,6 +596,10 @@ func (s *Server) handleSaveQuestion(w http.ResponseWriter, r *http.Request) {
 	} else {
 		body.ID = idgen.New("sq-")
 		body.CreatedBy = me
+	}
+	if err := s.checkQuestionFields(r.Context(), bare, leaves, savedQuestionFields(existing)); err != nil {
+		writeHTTPError(w, err)
+		return
 	}
 	saved, err := s.store.UpsertSavedQuestion(r.Context(), body)
 	if err != nil {

@@ -134,6 +134,10 @@ func (s *Server) handleUploadPackageFile(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "no such package", http.StatusNotFound)
 		return
 	}
+	// Here and not in the action gate, which would read the whole file.
+	if !s.mayAddPackageFile(w, r) {
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxPackageFileBytes)
 	src, header, err := r.FormFile("file")

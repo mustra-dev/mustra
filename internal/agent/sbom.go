@@ -541,49 +541,33 @@ var sbomScanRunning atomic.Bool
 func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration) {
 	interval := a.sbomInterval()
 	next := func() time.Duration { return a.untilSBOMScan(interval) }
-	timer := time.NewTimer(next())
-	defer timer.Stop()
+	due := newDueTimer(next())
+	defer due.timer.Stop()
 	run := func(trigger string) {
 		a.runSBOMScan(ctx, trigger)
-		timer.Reset(next())
+		due.Reset(next())
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
-			run("schedule")
-		case <-a.sbomKick:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
+		case <-due.timer.C:
+			if due.Due() {
+				run("schedule")
 			}
+		case <-a.sbomKick:
 			run("request")
 		case <-a.sbomReschedule:
 			interval = a.sbomInterval()
 			a.logger.Info("sbom interval changed by the client profile", "interval", interval)
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			timer.Reset(next())
+			due.Reset(next())
 		case d, ok := <-intervalCh:
 			if !ok {
 				continue
 			}
 			a.logger.Info("sbom interval changed", "interval", d)
 			interval = d
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			timer.Reset(next())
+			due.Reset(next())
 		}
 	}
 }

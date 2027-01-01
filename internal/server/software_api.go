@@ -70,6 +70,9 @@ type applicabilityRow struct {
 	State    string `json:"state"`
 	Found    string `json:"found_version,omitempty"`
 	Reason   string `json:"reason,omitempty"`
+	// NewerThanTarget is set on an endpoint that is update_eligible because
+	// its version is newer than the package's: an update may downgrade it.
+	NewerThanTarget bool `json:"newer_than_target,omitempty"`
 }
 
 // ---- catalog CRUD ----
@@ -605,6 +608,10 @@ func (s *Server) applicability(ctx context.Context, pkg store.SoftwarePackage) (
 		if gone[a.AgentID] {
 			row.State, row.Reason = stateNotApplicable, reasonRetired
 		}
+		if target := targetVersion(pkg, a); row.State == stateUpdateEligible && newerThanTarget(row.Found, target) {
+			row.NewerThanTarget = true
+			row.Reason = "newer than the target version " + target + ": an update may downgrade it"
+		}
 		counts[row.State]++
 		rows = append(rows, row)
 	}
@@ -718,6 +725,30 @@ func evaluateApplicability(pkg store.SoftwarePackage, a store.AgentRecord,
 		}
 	}
 	return state, found, reason
+}
+
+// targetVersion is the version a package puts on an endpoint, "" when it does
+// not say or has other means to tell which is newer (agentVersionState).
+func targetVersion(pkg store.SoftwarePackage, a store.AgentRecord) string {
+	if pkg.Detect.Fact != "" {
+		return ""
+	}
+	if pkg.DeployDefinition != nil {
+		v, err := deploy.SelectVariant(*pkg.DeployDefinition, a.OS, a.Arch, a.Platform, a.PlatformVersion)
+		if err != nil {
+			return ""
+		}
+		return v.Version
+	}
+	return pkg.Version
+}
+
+// newerThanTarget says whether an installed version is clearly newer than the
+// one a package installs. Versions that do not start with a number are not
+// compared, and a distribution's own revision of the target is no newer.
+func newerThanTarget(found, target string) bool {
+	number := func(v string) bool { return v != "" && v[0] >= '0' && v[0] <= '9' }
+	return number(found) && number(target) && !sameReleaseVersion(found, target) && swinventory.CompareVersions(found, target) > 0
 }
 
 // enoughDisk checks a command package's free-space requirement against the

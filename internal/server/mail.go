@@ -387,18 +387,19 @@ func writeMailBase64(b *bytes.Buffer, s string) {
 	b.WriteString(encoded + "\r\n")
 }
 
-// updateMailSettings applies the email fields of a settings save. It answers
-// false once it has written an error.
-func (s *Server) updateMailSettings(w http.ResponseWriter, r *http.Request, req updateSettingsRequest, who string) bool {
+// checkMailSettings checks the email fields of a settings save and returns
+// what stores them. It answers the request itself when it refuses, and so
+// does store when it fails.
+func (s *Server) checkMailSettings(w http.ResponseWriter, r *http.Request, req updateSettingsRequest, who string, internal map[string]bool) (store func() bool, ok bool) {
 	if req.MailHost == nil && req.MailPort == nil && req.MailSecurity == nil &&
 		req.MailUsername == nil && req.MailPassword == nil && req.MailFrom == nil {
-		return true
+		return func() bool { return true }, true
 	}
 	ctx := r.Context()
 	settings, err := s.store.GetAllSettings(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return false
+		return nil, false
 	}
 	c := mailConfig{
 		Host: settings[settingMailHost], Security: settings[settingMailSecurity],
@@ -421,13 +422,13 @@ func (s *Server) updateMailSettings(w http.ResponseWriter, r *http.Request, req 
 	if req.MailFrom != nil {
 		c.From = strings.TrimSpace(*req.MailFrom)
 	}
-	if err := validateMailConfig(c, s.webhookAllowedHosts(ctx)); err != nil {
+	if err := validateMailConfig(c, internal); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return false
+		return nil, false
 	}
 	if mailPasswordMustBeReentered(oldHost, c.Host, settings[settingMailPassword] != "", req.MailPassword) {
 		http.Error(w, "enter the password again to use it with a different SMTP server", http.StatusBadRequest)
-		return false
+		return nil, false
 	}
 	values := map[string]string{
 		settingMailHost: c.Host, settingMailPort: strconv.Itoa(c.Port), settingMailSecurity: c.Security,
@@ -442,22 +443,24 @@ func (s *Server) updateMailSettings(w http.ResponseWriter, r *http.Request, req 
 		sealed, err := s.sealSetting(settingMailPassword, *req.MailPassword)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return false
+			return nil, false
 		}
 		values[settingMailPassword] = sealed
 	}
-	for k, v := range values {
-		if err := s.store.SetSetting(ctx, k, v, who); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return false
+	return func() bool {
+		for k, v := range values {
+			if err := s.store.SetSetting(ctx, k, v, who); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return false
+			}
 		}
-	}
-	detail := map[string]any{"host": c.Host, "port": c.Port, "security": c.Security, "username": c.Username, "from": c.From}
-	if req.MailPassword != nil {
-		detail["password"] = map[bool]string{true: "cleared", false: "set"}[*req.MailPassword == ""]
-	}
-	s.audit(ctx, auditEvent{Action: "settings.mail", Actor: who, Target: "email", Severity: "notice", Detail: detail})
-	return true
+		detail := map[string]any{"host": c.Host, "port": c.Port, "security": c.Security, "username": c.Username, "from": c.From}
+		if req.MailPassword != nil {
+			detail["password"] = map[bool]string{true: "cleared", false: "set"}[*req.MailPassword == ""]
+		}
+		s.audit(ctx, auditEvent{Action: "settings.mail", Actor: who, Target: "email", Severity: "notice", Detail: detail})
+		return true
+	}, true
 }
 
 // mailPasswordMustBeReentered stops a saved password following a new host.

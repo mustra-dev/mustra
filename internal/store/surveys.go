@@ -135,6 +135,15 @@ ON CONFLICT (survey_id, agent_id) DO UPDATE SET run_id = EXCLUDED.run_id, sent_a
 	return nil
 }
 
+// SurveySentTo is the endpoints a survey was sent to.
+func (s *Store) SurveySentTo(ctx context.Context, surveyID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id FROM survey_sends WHERE survey_id = $1`, surveyID)
+	if err != nil {
+		return nil, fmt.Errorf("survey sent to: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // RecordSurveyResponse stores one answer set. agentID/hostname are written
 // only when the survey is not anonymous; the caller has already had them
 // stripped by the agent, and this refuses to re-attach them.

@@ -814,6 +814,11 @@ var typeDocs = map[string]typeDoc{
 			"RefusedBecause": "RefusedBecause says why the token is refused although it is neither revoked nor expired itself: a token that made it is no longer live, or the account behind it is gone or deactivated. Absent otherwise.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.applicabilityRow": {
+		Fields: map[string]string{
+			"NewerThanTarget": "NewerThanTarget is set on an endpoint that is update_eligible because its version is newer than the package's: an update may downgrade it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.applyClientProfilesResponse": {
 		Doc: "applyClientProfilesResponse is what POST /api/clients/profiles/apply answers.",
 	},
@@ -2116,6 +2121,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "listProvisioningImagesResponse is what GET /api/provisioning/images answers.",
 		Fields: map[string]string{
 			"DefaultTemplates": "DefaultTemplates are the built-in answer templates, by family.",
+			"Enabled":          "Enabled is whether provisioning is on. Its settings take settings.manage to read; that nothing can be armed is for everybody who works with machines.",
 			"Roles":            "Roles are the boot files each family needs.",
 			"Variables":        "Variables are the answer variables machines and images may set.",
 		},
@@ -2713,7 +2719,7 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.myAccessResponse": {
-		Doc: "myAccessResponse is what GET /api/access/me answers. endpoints and hostnames are there only when the caller's reach is limited.",
+		Doc: "myAccessResponse is what GET /api/access/me answers. endpoints, hostnames and agent_ids are there only when the caller's reach is limited.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.myMCPClientsResponse": {
 		Doc: "myMCPClientsResponse is what GET /api/me/mcp-clients answers.",
@@ -4141,7 +4147,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.threatSettingsResponse": {
 		Doc: "threatSettingsResponse is what GET and PUT /api/threat-settings answer.",
 		Fields: map[string]string{
-			"Editable": "Editable is set when the caller may change it (patches.manage).",
+			"Editable": "Editable is set when the caller may change it (patches.manage, over every endpoint).",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.threatVersion": {

@@ -693,6 +693,9 @@
   function publishedRevisions(p){return revisionsOf(p).filter(r=>r.published&&!r.retired);}
   function deployableRevision(p){const revs=publishedRevisions(p);return revs.find(r=>r.id===p.deploy_revision)||revs[0]||null;}
   function canDeploy(p){return isBuiltin(p)||!!deployableRevision(p);}
+  // The suggested name of a schedule follows the operation until somebody
+  // types one of their own.
+  function suggestScheduleName(w,suggested){if(!w.name||w.name===w.suggestedName)w.name=suggested;w.suggestedName=suggested;}
   async function openDeployWindow(pkgs){
     pkgs=pkgs.filter(canDeploy);if(!pkgs.length){alert('Publish a version of the package before deploying it.');return;}
     // Built-in packages keep their own drawer, which knows their states.
@@ -773,7 +776,7 @@
       const seg=node('div',undefined,'dw-tabs');for(const [k,l] of [['now','Now'],['once','Once'],['daily','Daily'],['weekly','Weekly']]){const b=button(l,()=>{w.when=k;draw();});b.className='dw-tab';b.setAttribute('aria-pressed',String(w.when===k));seg.append(b);}when.append(seg);
       if(w.when==='once'){if(!w.run_at){const d=new Date(Date.now()+3600e3);d.setMinutes(0,0,0);w.run_at=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16);}when.append(field(w,'run_at','Date and time (your time)','datetime-local'));}
       if(w.when==='daily'||w.when==='weekly'){const r=row(field(w,'time','Time (your time)','time'));if(w.when==='weekly'){const f=field({value:String(w.weekday)},'value','Day','text',WEEKDAYS.map((d,i)=>[String(i),d]));f.lastChild.onchange=e=>{w.weekday=Number(e.target.value);};r.prepend(f);}when.append(r);}
-      if(w.when!=='now'){if(!w.name)w.name=`${single?pkgs[0].name:pkgs.length+' packages'} · ${opLabel(w.operation)}`;when.append(field(w,'name','Schedule name'));
+      if(w.when!=='now'){suggestScheduleName(w,`${single?pkgs[0].name:pkgs.length+' packages'} · ${opLabel(w.operation)}`);when.append(field(w,'name','Schedule name'));
         if(state.canWake){const f=field({value:String(w.wake_minutes)},'value','Wake offline endpoints first','text',WAKE_CHOICES);f.lastChild.onchange=e=>{w.wake_minutes=Number(e.target.value);draw();};when.append(f);}
         when.append(note(w.wake_minutes?'Computers still offline after the wait are skipped; groups are re-read each time it runs.':'Computers that are offline when it fires are skipped; groups are re-read each time it runs.'));}
       cols2.append(when);

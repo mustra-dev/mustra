@@ -144,7 +144,7 @@ const renderOverview = slow, renderProcessTree = fast;
 // was removed.
 func TestAttributesTabSendsOnlyChanges(t *testing.T) {
 	runPageScript(t, `
-const agentId = "a", puts = [];
+const agentId = "a", canAttributes = true, puts = [];
 const values = { owner: "ops", seats: "3" };
 global.fetch = async (url, o) => { if (o) { puts.push(JSON.parse(o.body)); return answer(200, {}); }
   return answer(200, { values, attributes: [{ id: "owner", kind: "select", options: ["web"] }, { id: "seats", kind: "number" }] }); };

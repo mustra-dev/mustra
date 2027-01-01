@@ -1252,6 +1252,11 @@ func (s *Server) handleAgentsStream(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	setSSEHeaders(w)
 
+	// Before the listing: a change that is broadcast while it is read, or
+	// being sent, would otherwise reach nobody here until the next one.
+	ch := s.agentHub.Subscribe()
+	defer s.agentHub.Unsubscribe(ch)
+
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err == nil {
 		if payload, err := encodeAgents(agents); err == nil {
@@ -1259,9 +1264,6 @@ func (s *Server) handleAgentsStream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
-
-	ch := s.agentHub.Subscribe()
-	defer s.agentHub.Unsubscribe(ch)
 
 	for {
 		select {

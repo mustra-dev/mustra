@@ -228,6 +228,9 @@ func installMaterial(ctx context.Context, job proto.CertJob, keyPEM []byte, cert
 		}
 		fmt.Fprintf(&report, "Verified: port %d presents the new certificate.\n", job.VerifyPort)
 	}
+	for _, f := range done {
+		f.dropOlderBackups()
+	}
 	return report.String() + "fingerprint " + fingerprint, nil
 }
 
@@ -283,8 +286,9 @@ func runReload(ctx context.Context, cmdline string) (string, error) {
 	} else {
 		cmd = exec.CommandContext(cctx, "/bin/sh", "-c", cmdline)
 	}
-	out, err := cmd.CombinedOutput()
-	return consoleText(out), err
+	// A reload may start the service it reloads, and that keeps the output.
+	out, err := combinedOutput(cmd)
+	return consoleText([]byte(out)), err
 }
 
 // certTailscale gets the endpoint's own certificate for its tailnet name

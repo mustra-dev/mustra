@@ -67,13 +67,26 @@ func ParseRecipients(text string) ([]age.Recipient, []string, error) {
 	fields := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == '\r' })
 	var recipients []age.Recipient
 	for _, f := range fields {
-		r, err := age.ParseX25519Recipient(f)
+		// The error is shown in the console and kept in a log and a file.
+		if strings.HasPrefix(strings.ToUpper(f), "AGE-SECRET-KEY-") {
+			return nil, nil, errors.New("this is the private key, not an age public key (age1…): put the public key here, and make a new pair, as the private key has been on this host")
+		}
+		r, err := parseRecipient(f)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%q is not an age public key (age1…): %w", f, err)
 		}
 		recipients = append(recipients, r)
 	}
 	return recipients, fields, nil
+}
+
+// parseRecipient reads either kind of age public key that age-keygen makes:
+// X25519 (age1…) or the much longer post-quantum one (age1pq1…).
+func parseRecipient(key string) (age.Recipient, error) {
+	if strings.HasPrefix(key, "age1pq1") {
+		return age.ParseHybridRecipient(key)
+	}
+	return age.ParseX25519Recipient(key)
 }
 
 // Snapshot encrypts the deploy directory's configuration to the recipients

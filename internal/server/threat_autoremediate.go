@@ -80,13 +80,18 @@ func (c threatAutoRemediation) validate() error {
 // threatSettingsResponse is what GET and PUT /api/threat-settings answer.
 type threatSettingsResponse struct {
 	AutoRemediation threatAutoRemediation `json:"auto_remediation"`
-	// Editable is set when the caller may change it (patches.manage).
+	// Editable is set when the caller may change it (patches.manage, over
+	// every endpoint).
 	Editable bool `json:"editable"`
 }
 
 // GET /api/threat-settings
 func (s *Server) handleGetThreatSettings(w http.ResponseWriter, r *http.Request) {
 	can, _ := s.auth.HasPermission(r.Context(), auth.CurrentUser(r.Context()), auth.PermPatchesManage)
+	if can {
+		scope, err := s.endpointScope(r.Context())
+		can = err == nil && scope == nil
+	}
 	writeJSONResponse(w, threatSettingsResponse{AutoRemediation: s.threatAutoRemediationSettings(r.Context()), Editable: can})
 }
 

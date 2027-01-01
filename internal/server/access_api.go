@@ -523,9 +523,10 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, decideApprovalResponse{ID: req.ID, State: state})
 }
 
-// myAccessResponse is what GET /api/access/me answers. endpoints and
-// hostnames are there only when the caller's reach is limited.
+// myAccessResponse is what GET /api/access/me answers. endpoints, hostnames
+// and agent_ids are there only when the caller's reach is limited.
 type myAccessResponse struct {
+	AgentIDs             *[]string      `json:"agent_ids,omitempty"`
 	ActionGroupEndpoints map[string]int `json:"action_group_endpoints"`
 	ContentSets          []string       `json:"content_sets"`
 	ContentUnrestricted  bool           `json:"content_unrestricted"`
@@ -547,14 +548,15 @@ func (s *Server) handleMyAccess(w http.ResponseWriter, r *http.Request) {
 	agents, _ := s.store.ListAgents(r.Context(), s.staleAfter())
 	out := myAccessResponse{Unrestricted: scope == nil, TotalEndpoints: len(agents)}
 	if scope != nil {
-		names := []string{}
+		names, ids := []string{}, []string{}
 		for _, a := range agents {
 			if scope[a.AgentID] {
+				ids = append(ids, a.AgentID)
 				names = append(names, a.Hostname)
 			}
 		}
 		n := len(names)
-		out.Endpoints, out.Hostnames = &n, &names
+		out.Endpoints, out.Hostnames, out.AgentIDs = &n, &names, &ids
 	}
 	ceilings := map[string]int{}
 	for _, m := range accessModules {

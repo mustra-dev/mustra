@@ -357,3 +357,55 @@ func TestGenCertsAddsAnAddressAndKeepsTheOthers(t *testing.T) {
 		t.Error("a refused change touched the certificates")
 	}
 }
+
+// An editor can save .env without a newline at its end. What an upgrade adds
+// went onto the last line, which spoiled the value there and was itself not
+// found.
+func TestInitScriptAddsToAFileWithoutAFinalNewline(t *testing.T) {
+	_, env, _ := initScript{env: existingEnv + "MUSTRA_GUACAMOLE_JSON_SECRET=00ff", dockerMajor: "29", certs: []string{"ca.crt", "server.crt"},
+		args: []string{"--ip", "192.0.2.7", "--public-hostname", "mustra.example.com"}}.run(t)
+	if !strings.Contains(env, "\nMUSTRA_GUACAMOLE_JSON_SECRET=00ff\nMUSTRA_PUBLIC_URL=https://mustra.example.com\n") {
+		t.Errorf("got:\n%s", env)
+	}
+}
+
+// Given the whole address, it wrote https://https://… and every install link
+// was refused later. A port belongs in the URL and not in the certificate.
+func TestInitScriptPublicHostname(t *testing.T) {
+	out, env, _ := initScript{dockerMajor: "29", args: []string{"--ip", "192.0.2.7", "--public-hostname", "https://mustra.example.com"}, wantExitCode: 2}.run(t)
+	if env != "" || !strings.Contains(out, "the name only") {
+		t.Errorf("wrote %q and said %q", env, out)
+	}
+	_, env, args := initScript{dockerMajor: "29", args: []string{"--ip", "192.0.2.7", "--public-hostname", "mustra.example.com:8443"}}.run(t)
+	if args != "192.0.2.7 mustra.example.com" || !strings.Contains(env, "\nMUSTRA_PUBLIC_URL=https://mustra.example.com:8443\n") {
+		t.Errorf("certificate for %q", args)
+	}
+}
+
+// With an address that is none, gen-certs.sh ended without a word, and so did
+// init.sh, which runs it.
+func TestGenCertsSaysWhatIsWrong(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not available")
+	}
+	script, err := os.ReadFile("deploy/nats/gen-certs.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gen-certs.sh"), script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(bash, filepath.Join(dir, "gen-certs.sh"), "192.0.2.300").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "IP:192.0.2.300") || !strings.Contains(string(out), "error:") {
+		t.Errorf("%v:\n%s", err, out)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "certs", "server.*"))
+	if len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}

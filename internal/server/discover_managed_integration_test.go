@@ -98,3 +98,23 @@ func TestDiscoverCardsOfRetiredEndpoints(t *testing.T) {
 		}
 	}
 }
+
+// An endpoint retired after the survey was made does not stop the survey from
+// being edited, but a retired one cannot be added.
+func TestSurveyKeepsARetiredEndpoint(t *testing.T) {
+	s, st, ids := rolloutFixture(t)
+	ctx := context.Background()
+	if err := st.SetAgentManaged(ctx, ids[1], false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	n := store.NetworkSurvey{AgentIDs: ids[:2], AllowOffLink: true}
+	for what, prev := range map[string]*store.NetworkSurvey{"kept": {AgentIDs: ids[:2]}, "added": {AgentIDs: ids[:1]}, "new": nil} {
+		problem, err := s.checkSurveyAgents(ctx, n, prev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (problem == "") != (what == "kept") {
+			t.Errorf("a retired endpoint, %s: %q", what, problem)
+		}
+	}
+}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"time"
@@ -273,6 +275,48 @@ func (a *Agent) sweepJITProfile(r jitRecord, now time.Time) {
 	if err := a.store.deleteJIT(r.Username); err != nil {
 		a.logger.Warn("dropping a temporary account's record failed", "username", r.Username, "error", err)
 	}
+}
+
+// RemoveTemporaryAccountsForUninstall removes the accounts the stopped agent in
+// dataDir still has on record, for the uninstaller: with the agent goes the
+// only thing that would have removed these administrators at their deadline.
+// What it returns are sentences for whoever runs the uninstaller.
+func RemoveTemporaryAccountsForUninstall(dataDir string) []string {
+	path := filepath.Join(dataDir, "mustra-agent.db")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	store, err := OpenStore(path)
+	if err != nil {
+		return []string{fmt.Sprintf("Could not check for temporary accounts (named mustra-…) left by remote sessions: %v", err)}
+	}
+	defer store.Close()
+	records, err := store.listJIT()
+	if err != nil {
+		return []string{fmt.Sprintf("Could not check for temporary accounts (named mustra-…) left by remote sessions: %v", err)}
+	}
+	var said []string
+	for _, r := range records {
+		if r.ProfileSID != "" || !validJITName(r.Username) {
+			continue // the account is gone already, or not one of ours
+		}
+		// Removing an account ends its sessions, this uninstaller included.
+		if r.Username == os.Getenv("SUDO_USER") || r.Username == os.Getenv("USERNAME") {
+			said = append(said, fmt.Sprintf("You are signed in as the temporary administrator %s, so it was not removed. Nothing removes it once the agent is gone: delete it from another account.", r.Username))
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		_, err := jitDeleteAccount(ctx, r.Username)
+		cancel()
+		var pending *jitProfilePending
+		if err != nil && !errors.As(err, &pending) {
+			said = append(said, fmt.Sprintf("The temporary administrator %s could not be removed: %v. Nothing removes it once the agent is gone: delete it yourself.", r.Username, err))
+			continue
+		}
+		_ = store.deleteJIT(r.Username)
+		said = append(said, fmt.Sprintf("Removed the temporary administrator %s.", r.Username))
+	}
+	return said
 }
 
 func (s *Store) putJIT(r jitRecord) error {

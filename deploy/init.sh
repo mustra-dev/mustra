@@ -40,6 +40,9 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$PUBLIC_HOSTNAME" in
+  */*) echo "error: --public-hostname takes the name only, such as mustra.example.com, not '$PUBLIC_HOSTNAME'" >&2; exit 2 ;;
+esac
 
 # The host ports the console and the broker are published on. The
 # containers listen on 8080/4222 regardless; only the host side moves, for
@@ -153,6 +156,8 @@ env_add() {
   if grep -q "^$1=" .env; then
     sed -i.bak "s|^$1=.*|$1=$2|" .env && rm -f .env.bak
   else
+    # A file saved without a newline at its end would get this on its last line.
+    if [ -n "$(tail -c 1 .env)" ]; then echo >> .env; fi
     printf '%s=%s\n' "$1" "$2" >> .env
   fi
 }
@@ -310,7 +315,7 @@ else
   # one issued for another address would cut them off.
   agent_host=$(env_get MUSTRA_AGENT_NATS_URL | sed -e 's|^[a-z]*://||' -e 's|:[0-9]*$||' -e 's|^\[\(.*\)\]$|\1|')
   if [ "$agent_host" = "$IP" ] || [ "$agent_host" = "$PUBLIC_HOSTNAME" ]; then agent_host=""; fi
-  ./nats/gen-certs.sh "$IP" ${PUBLIC_HOSTNAME:+"$PUBLIC_HOSTNAME"} ${agent_host:+"$agent_host"}
+  ./nats/gen-certs.sh "$IP" ${PUBLIC_HOSTNAME:+"${PUBLIC_HOSTNAME%%:*}"} ${agent_host:+"$agent_host"}
 fi
 
 pin_subnets

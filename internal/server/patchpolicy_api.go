@@ -617,6 +617,8 @@ func (s *Server) patchWaitLoop(ctx context.Context) {
 	}
 }
 
+const patchWaitsOffline = "The maintenance window is open; waiting for the endpoint to come online"
+
 // releaseWaitingPatches dispatches the held patch actions whose window is
 // open, and expires those that waited too long.
 func (s *Server) releaseWaitingPatches(ctx context.Context) {
@@ -640,7 +642,7 @@ func (s *Server) releaseWaitingPatches(ctx context.Context) {
 	ctx = withRunMemo(ctx)
 	for _, act := range waiting {
 		if now.Sub(act.StartedAt) > patchWaitLimit {
-			_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "expired", "Maintenance window did not open within 24 hours")
+			_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "expired", "Not sent within 24 hours. "+act.Detail)
 			continue
 		}
 		if v := s.windowCheck(ctx, act.AgentID, "patch", now); !v.Allowed {
@@ -651,7 +653,12 @@ func (s *Server) releaseWaitingPatches(ctx context.Context) {
 		}
 		a, ok := byID[act.AgentID]
 		if !ok || !a.Online {
-			continue // the next tick will try again while the window stays open
+			// The next tick tries again while the window stays open. Said, or
+			// the job would seem to wait for the window, and expire for it.
+			if act.Detail != patchWaitsOffline {
+				_ = s.store.SetAgentActionProgress(ctx, act.AgentID, act.ID, "waiting", patchWaitsOffline)
+			}
+			continue
 		}
 		mode, warn, err := s.store.ActionRestart(ctx, act.ID)
 		if err != nil {

@@ -166,6 +166,8 @@
 <script src="/static/charts.js"></script>
 <script>
 let list = [], editable = false, filter = "all", editing = null, lastDetail = null, me = null;
+let detailTurn = 0;
+let formArchived = false;
 const osLabelOf = o => ({ linux: "Linux", windows: "Windows", darwin: "macOS", freebsd: "FreeBSD" }[o] || o || "—");
 
 document.addEventListener("mustra:user", (e) => {
@@ -179,6 +181,7 @@ document.addEventListener("mustra:user", (e) => {
 window.addEventListener("hashchange", route);
 
 function route() {
+  detailTurn++; // an answer still on its way is for the view before
   const id = decodeURIComponent(location.hash.replace(/^#/, ""));
   document.getElementById("tb-list-view").hidden = !!id;
   document.getElementById("tb-detail-view").hidden = !id || id === "new" || id.startsWith("edit/");
@@ -341,11 +344,20 @@ function setFilter(f) {
 document.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => setFilter(b.dataset.filter)));
 
 async function loadDetail(id, edit) {
+  const turn = ++detailTurn;
   const el = document.getElementById("tb-detail");
   if (!edit) el.innerHTML = '<div class="tb-empty">loading…</div>';
   const r = await fetch(`/api/threats/${encodeURIComponent(id)}`);
-  if (!r.ok) { el.innerHTML = `<div class="tb-empty">${escapeHtml((await r.text()).trim())}</div>`; return; }
-  const d = lastDetail = await r.json();
+  const d = r.ok ? await r.json() : null, why = r.ok ? "" : (await r.text()).trim();
+  if (turn !== detailTurn) return;
+  if (!d) {
+    // Not the form: it would hold another briefing, or nothing, to save.
+    document.getElementById("tb-edit-view").hidden = true;
+    document.getElementById("tb-detail-view").hidden = false;
+    el.innerHTML = `<div class="tb-empty">${escapeHtml(why)}</div>`;
+    return;
+  }
+  lastDetail = d;
   editable = !!d.editable;
   if (edit) return openEditor(d);
   renderDetail(d);
@@ -569,6 +581,7 @@ function openEditor(d) {
   document.getElementById("tb-edit-view").hidden = false;
   document.getElementById("tb-edit-title").textContent = editing ? "Edit briefing" : "Write a briefing";
   const c = d && d.custom ? d.custom : null;
+  formArchived = !!(editing && c && c.archived);
   const rule = c ? c.rule || {} : (d ? d.rule_spec || {} : {});
   const set = (id, v) => { document.getElementById(id).value = v || ""; };
   set("tbf-title", c ? c.title : (d ? d.title : ""));
@@ -588,7 +601,7 @@ function openEditor(d) {
 }
 
 const lines = id => document.getElementById(id).value.split("\n").map(s => s.trim()).filter(Boolean);
-document.getElementById("tbf-save").addEventListener("click", () => {
+onClickOnce(document.getElementById("tbf-save"), () => {
   const body = {
     title: document.getElementById("tbf-title").value,
     cves: document.getElementById("tbf-cves").value.split(/[\s,]+/).filter(Boolean),
@@ -599,9 +612,10 @@ document.getElementById("tbf-save").addEventListener("click", () => {
       services: lines("tbf-rule-svcs"), os: ["linux", "windows", "darwin"].filter(o => document.getElementById("tbf-os-" + o).checked),
       appliance: document.getElementById("tbf-rule-appliance").checked, note: document.getElementById("tbf-rule-note").value.trim() },
     questions: lines("tbf-questions"),
-    archived: false,
+    // The form does not show this; Archive and Restore change it.
+    archived: formArchived,
   };
-  saveBrief(body, editing, false);
+  return saveBrief(body, editing, false);
 });
 
 async function saveBrief(body, id, stay) {

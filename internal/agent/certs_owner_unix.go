@@ -17,6 +17,12 @@ func chownLike(f *os.File, st fs.FileInfo) {
 	}
 }
 
+// withAccess adds nothing: st has the owner and mode, all there is to keep.
+func withAccess(_ *os.File, st fs.FileInfo) fs.FileInfo { return st }
+
+// accessLike does nothing: chownLike and the mode do it here.
+func accessLike(*os.File, fs.FileInfo) error { return nil }
+
 // behindLink is the file that writing to path should change. A certificate is
 // often a link (certbot's live folder, /etc/ssl layouts), and replacing the
 // link would leave the file other programs read as it was.

@@ -23,8 +23,7 @@ func brewInstall(ctx context.Context, pkg string) (string, error) {
 		return "", fmt.Errorf("Homebrew isn't installed on this Mac — install it from https://brew.sh first")
 	}
 	if os.Geteuid() != 0 {
-		out, err := exec.CommandContext(ctx, path, "install", pkg).CombinedOutput()
-		return string(out), err
+		return combinedOutput(exec.CommandContext(ctx, path, "install", pkg))
 	}
 
 	owner, err := brewPrefixOwner(path)
@@ -34,9 +33,7 @@ func brewInstall(ctx context.Context, pkg string) (string, error) {
 	// sudo -u rather than dropping credentials ourselves: it sets up the
 	// target account's environment, which Homebrew needs (HOME, PATH, and
 	// its own prefix detection all key off it).
-	cmd := exec.CommandContext(ctx, "sudo", "-u", owner, "-H", path, "install", pkg)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return combinedOutput(exec.CommandContext(ctx, "sudo", "-u", owner, "-H", path, "install", pkg))
 }
 
 // lookBrew finds brew even when PATH is launchd's minimal one, which is

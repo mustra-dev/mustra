@@ -376,8 +376,9 @@ func offLinkSubnets(subnets []string, ifaces []proto.NetworkInterfaceInfo) []str
 // checkSurveyAgents refuses endpoints that do not exist, and (unless the
 // survey allows off-link subnets) subnets an endpoint is known not to be
 // attached to. An endpoint with no network data yet is left to refuse
-// them itself when it runs.
-func (s *Server) checkSurveyAgents(ctx context.Context, n store.NetworkSurvey) (problem string, err error) {
+// them itself when it runs. One that prev, the survey as stored, already names
+// may have been retired since: it runs nothing, and must not block an edit.
+func (s *Server) checkSurveyAgents(ctx context.Context, n store.NetworkSurvey, prev *store.NetworkSurvey) (problem string, err error) {
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		return "", err
@@ -389,6 +390,9 @@ func (s *Server) checkSurveyAgents(ctx context.Context, n store.NetworkSurvey) (
 	for _, id := range n.AgentIDs {
 		a, ok := known[id]
 		if !ok || !a.Managed {
+			if prev != nil && slices.Contains(prev.AgentIDs, id) {
+				continue
+			}
 			return fmt.Sprintf("no managed endpoint %s", id), nil
 		}
 		if n.AllowOffLink {
@@ -553,7 +557,7 @@ func (s *Server) handleSaveNetSurvey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	problem, err := s.checkSurveyAgents(ctx, n)
+	problem, err := s.checkSurveyAgents(ctx, n, prev)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

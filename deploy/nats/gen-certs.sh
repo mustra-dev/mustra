@@ -17,6 +17,18 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)/certs"
 mkdir -p "$DIR"; cd "$DIR"
 
+# openssl is silent unless it fails: then what it said is the only clue, such
+# as an address that is none.
+quietly() {
+  local out
+  if ! out=$("$@" 2>&1); then
+    printf '%s\n' "$out" >&2
+    rm -f server.csr server.ext server.key.new server.crt.new
+    echo "error: openssl could not issue the certificate (see above) for: $SANS" >&2
+    exit 1
+  fi
+}
+
 ADD=false
 if [ "${1:-}" = --add ]; then
   ADD=true; shift
@@ -78,9 +90,9 @@ elif [ -f ca.crt ]; then
   echo "       Put ca.key back in $DIR. Without it, remove ca.crt as well and reinstall every agent." >&2
   exit 1
 else
-  openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+  quietly openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
     -keyout ca.key -out ca.crt \
-    -subj "/CN=mustra control plane CA" >/dev/null 2>&1
+    -subj "/CN=mustra control plane CA"
 fi
 
 # The server key is ECDSA P-256, not RSA: the broker signs with it in every
@@ -91,14 +103,15 @@ fi
 # before, so changing it needs nothing on the endpoints.
 #
 # Written beside the current pair and moved into place once both are there.
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout server.key.new -out server.csr \
-  -subj "/CN=mustra-nats" >/dev/null 2>&1
+quietly openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout server.key.new -out server.csr \
+  -subj "/CN=mustra-nats"
 
-openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\n" "$SANS" > server.ext
+quietly openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
   -out server.crt.new -days 3650 -sha256 \
-  -extfile <(printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\n" "$SANS") >/dev/null 2>&1
+  -extfile server.ext
 
-rm -f server.csr ca.srl
+rm -f server.csr server.ext ca.srl
 chmod 644 ca.crt server.crt.new
 chmod 600 ca.key server.key.new
 mv -f server.key.new server.key
