@@ -129,3 +129,47 @@ func TestScheduledSurveyCatchesUpWithEndpointsThatWereOffline(t *testing.T) {
 	reply = nil
 	tick()
 }
+
+// A scan whose start was not answered in time may be running: it must stay
+// open, so that it can be cancelled and its schedule waits for it.
+func TestYaraScanThatMayHaveStartedStaysOpen(t *testing.T) {
+	f := newMCPFixture(t)
+	wait, poll := agentReconnectWait, agentReconnectPoll
+	t.Cleanup(func() { agentReconnectWait, agentReconnectPoll = wait, poll })
+	agentReconnectWait, agentReconnectPoll = 0, 0
+	rule := f.yaraRule()
+	for _, c := range []struct {
+		err    error
+		status string
+	}{{context.DeadlineExceeded, "dispatched"}, {gonats.ErrNoResponders, "failed"}} {
+		f.s.agentRequest = func(context.Context, string, []byte) ([]byte, error) { return nil, c.err }
+		sc := f.s.dispatchYaraScan(f.ctx, f.agent, "test", "", "", proto.YaraScanJob{ScanID: idgen.New("yscan-"),
+			Rules: []proto.YaraRuleSpec{{ID: rule.ID, Name: rule.Name, Source: rule.Source}}, Paths: []string{"/etc"}, Origin: "manual"})
+		got, err := f.st.GetYaraScan(f.ctx, sc.ID)
+		if err != nil || got == nil {
+			t.Fatal(err)
+		}
+		if sc.Status != c.status || got.Status != c.status || got.Error == "" || (got.FinishedAt != nil) != (c.status == "failed") {
+			t.Errorf("%v: answered %q, stored %+v", c.err, sc.Status, got)
+		}
+		raw, _ := json.Marshal(proto.YaraScanReport{ScanID: sc.ID, AgentID: f.agent, FilesScanned: 3})
+		if err := f.s.recordYaraReport(f.ctx, proto.SensorSnapshot{AgentID: f.agent, Data: raw}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err = f.st.GetYaraScan(f.ctx, sc.ID); err != nil || got.Status != "finished" || got.Error != "" {
+			t.Errorf("after its report: %+v, %v", got, err)
+		}
+	}
+}
+
+func TestNoReplyReasonIsForPeople(t *testing.T) {
+	for _, err := range []error{gonats.ErrNoResponders, gonats.ErrTimeout, gonats.ErrConnectionClosed, gonats.ErrDisconnected,
+		gonats.ErrConnectionReconnecting, context.Canceled, context.DeadlineExceeded} {
+		if got := noReplyReason(err); strings.Contains(got, "nats:") || strings.Contains(got, "context") {
+			t.Errorf("%v reads as %q", err, got)
+		}
+		if said := strings.Contains(noReplyReason(err), "nothing was started"); said == mayHaveArrived(err) {
+			t.Errorf("%v: %q", err, noReplyReason(err))
+		}
+	}
+}
