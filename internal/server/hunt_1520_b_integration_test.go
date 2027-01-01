@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -233,5 +234,65 @@ func TestGroupsAreNotEmptyBecauseASensorCouldNotBeRead(t *testing.T) {
 		if err := resolve(f); err == nil {
 			t.Errorf("%s: unreadable, and the group is taken for empty", f)
 		}
+	}
+}
+
+// Samples are of the whole panel. Filtered by a group, its chart fell from
+// the whole fleet's past values to the group's present one.
+func TestPanelHistoryIsOfWhatThePanelCounts(t *testing.T) {
+	s, st := saveRouteServer(t)
+	ctx := context.Background()
+	id := idgen.New("db-")
+	panel := `{"id":"pn-1","title":"Endpoints","source":"endpoints","chart":"area"`
+	save := func(panels string) {
+		t.Helper()
+		if w := callSave(s.handleSaveDashboard, "PUT", "/api/dashboards/"+id, id, `{"name":"d","panels":`+panels+`}`); w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+	if err := st.UpsertDashboard(ctx, store.Dashboard{ID: id, Name: "d", CreatedBy: "tester", Panels: json.RawMessage("[" + panel + "}]")}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteDashboard(context.Background(), id) })
+	record := func() {
+		t.Helper()
+		for i := range 3 {
+			if err := st.RecordPanelSample(ctx, id, "pn-1", time.Now().Add(-time.Duration(i+1)*time.Hour), 500, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	data := func(groups ...string) panelData {
+		t.Helper()
+		d, err := st.GetDashboard(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		panels, err := decodePanels(d.Panels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.evaluatePanel(ctx, id, panels[0], groups, 0)
+	}
+	record()
+	if d := data(); len(d.History) != 4 || d.HistoryNote != "" {
+		t.Errorf("unfiltered: %d points, %q", len(d.History), d.HistoryNote)
+	}
+	if d := data("cgrp-none"); len(d.History) != 1 || d.History[0].Value != 0 || d.HistoryNote == "" {
+		t.Errorf("filtered by a group: %+v, %q", d.History, d.HistoryNote)
+	}
+
+	// How it looks does not change what was counted; what it counts does.
+	save("[" + panel + `,"width":3}]`)
+	save(`[{"id":"pn-1","title":"Renamed","source":"endpoints","chart":"area"}]`)
+	if d := data(); len(d.History) != 4 {
+		t.Errorf("after a change of looks: %d points", len(d.History))
+	}
+	for _, changed := range []string{`,"filter_column":"os","filter_value":"linux"}`, `,"group_ids":["cgrp-none"]}`, `}`} {
+		save("[" + panel + changed + "]")
+		if d := data(); len(d.History) != 1 {
+			t.Errorf("now %s: %d points, of what it counted before", changed, len(d.History))
+		}
+		record()
 	}
 }
