@@ -6,9 +6,18 @@ rather than a page that can drift from it.
 
 ## 1.57.0 — 2027-01-01
 
-Server 1.57.0 and agents 1.47.0. Update the server first; older agents keep working. No manual step.
+Server 1.57.0 and agents 1.47.0. Update the server first; older agents keep working. One column is added to an
+existing table at the first start; no manual step.
 
 What behaves differently afterwards:
+- **Group rules and saved queries compare reported numbers as numbers:** 95.0 equals 95. "In", "not in" and the text
+  operators now work on counts, the number of CPUs and memory; a rule made through the API with one of them matched nothing
+  and can match endpoints now. Version numbers are text as before: 1.1 is not 1.10.
+- **Decided approval and access requests are deleted with the run history,** after 400 days unless you set another number
+  under Administration → Record Retention. Recorded sessions and their transcripts are never deleted.
+- **An endpoint access request that nobody answers within seven days expires.**
+- **The API refuses a software schedule with an unknown operation or frequency.** An `uninstall` was saved as a daily
+  install; the operation is called `remove`.
 - **Evidence that could not be collected is announced as that,** with the source "Evidence". It came as "Patch run failed",
   which could also start playbooks that wait for failed patch runs. If a playbook of yours relied on that, give it the new
   source.
@@ -16,6 +25,12 @@ What behaves differently afterwards:
   collection failed there. Needs agent 1.47.0.
 
 ### Fixed
+- **An approved operation that a restart of the server cut off is marked as failed,** and a notification says whether nothing
+  was done or it may have run in part. It stayed "approved" for ever. It is never run again by itself.
+- **The lists of approvals and access requests say when they are shortened,** and show up to 1,000 waiting requests. They
+  stopped at 200 without a word.
+- **An export to a file with a fixed name empties the file when nothing is left to list.** It went on showing what was gone.
+- **A ring of a patch rollout is no longer started twice** when the server could not save that it had started.
 - **Apple MDM: a command that the server can no longer decrypt fails with the reason,** and the ones behind it go out. It
   held them up.
 - **An Apple MDM enrollment link is used up only by the profile it hands out.** A link preview in a chat, or an error on the
