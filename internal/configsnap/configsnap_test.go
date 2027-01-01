@@ -136,6 +136,31 @@ func TestSnapshotOffRemovesTheOldOne(t *testing.T) {
 	}
 }
 
+// A newer age-keygen makes post-quantum keys. Refusing them left every backup
+// without the configuration, though the guide had been followed to the letter.
+func TestSnapshotOpensWithAPostQuantumKey(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := Snapshot(deployDir(t), out, id.Recipient().String(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f, _, _, err := Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	r, err := age.Decrypt(f, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSnapshotRefusesABadKeyAndSaysSo(t *testing.T) {
 	id, _ := age.GenerateX25519Identity()
 	out, dir := t.TempDir(), deployDir(t)
