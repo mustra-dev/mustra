@@ -48,6 +48,19 @@ func (x exceptionSet) excepted(agentID, policyID, title string) bool {
 	return x.fleet[every] || x.fleet[one] || mine[every] || mine[one]
 }
 
+// exceptedAnywhere says whether the check is excepted on any endpoint.
+func (x exceptionSet) exceptedAnywhere(policyID, title string) bool {
+	if x.excepted("", policyID, title) {
+		return true
+	}
+	for id := range x.byAgent {
+		if x.excepted(id, policyID, title) {
+			return true
+		}
+	}
+	return false
+}
+
 // apply marks excepted results in place.
 func (x exceptionSet) apply(results []store.ComplianceResult) {
 	for i := range results {

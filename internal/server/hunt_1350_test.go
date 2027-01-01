@@ -307,7 +307,7 @@ func TestDeletedPolicyLeavesNoResults(t *testing.T) {
 	if n := checksOf(p.ID); n != 0 {
 		t.Errorf("%d results of a deleted policy", n)
 	}
-	history, err := f.st.ComplianceScoreHistory(f.ctx, 30)
+	history, err := f.st.ComplianceScoreHistory(f.ctx, 30, "")
 	if err != nil {
 		t.Fatal(err)
 	}
