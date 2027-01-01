@@ -366,7 +366,7 @@ func TestGoogleKeyFileChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored, _ := json.Marshal(a); strings.Contains(string(stored), "uri") {
+	if stored, _ := json.Marshal(a); strings.Contains(string(stored), `_uri"`) { // the key is random and may spell uri
 		t.Errorf("stored more than is used: %s", stored)
 	}
 	if _, err := parseGoogleKeyFile(testGoogleKey(map[string]any{"token_uri": "https://accounts.google.com/o/oauth2/token"})); err != nil {
