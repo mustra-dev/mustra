@@ -691,8 +691,6 @@
   function publishedRevisions(p){return revisionsOf(p).filter(r=>r.published&&!r.retired);}
   function deployableRevision(p){const revs=publishedRevisions(p);return revs.find(r=>r.id===p.deploy_revision)||revs[0]||null;}
   function canDeploy(p){return isBuiltin(p)||!!deployableRevision(p);}
-  // Local "HH:MM" (and weekday) to the UTC values a schedule stores.
-  function toUTC(time,weekday){const [h,m]=time.split(':').map(Number);const d=new Date();d.setHours(h,m,0,0);if(weekday!==undefined){d.setDate(d.getDate()+((weekday-d.getDay()+7)%7));}return {time_of_day:String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0'),weekday:d.getUTCDay()};}
   async function openDeployWindow(pkgs){
     pkgs=pkgs.filter(canDeploy);if(!pkgs.length){alert('Publish a version of the package before deploying it.');return;}
     // Built-in packages keep their own drawer, which knows their states.
@@ -792,7 +790,7 @@
           if(w.when==='now'){const r=await api('/api/deploy/run','POST',req);done.push({p,run:r.run_id,n:r.targets,parked:parkedNote(r)});}
           else{const sched={name:pkgs.length>1?`${w.name} · ${p.name}`:w.name,package_id:p.id,revision_id:req.revision_id,follow_latest:false,operation:req.operation,parameters:req.parameters,agent_ids:req.agent_ids,group_ids:req.group_ids,allow_reboot:req.allow_reboot,force_remove:req.force_remove,expire_seconds:req.expire_seconds,override_windows:req.override_windows,plan_id:req.plan_id,notify_message_id:req.notify_message_id,notify_on_finish:req.notify_on_finish,wake_minutes:w.wake_minutes,enabled:true,kind:w.when};
             if(w.when==='once'){if(!w.run_at)throw Error('Pick a date and time.');sched.run_at=new Date(w.run_at).toISOString();sched.time_of_day='00:00';}
-            else{const u=toUTC(w.time||'03:00',w.when==='weekly'?w.weekday:undefined);sched.time_of_day=u.time_of_day;if(w.when==='weekly')sched.weekday=u.weekday;}
+            else{sched.time_of_day=w.time||'03:00';sched.timezone=localZone;if(w.when==='weekly')sched.weekday=w.weekday;}
             const r=await api('/api/schedules','POST',sched);done.push({p,schedule:r});}}
         status.replaceChildren();
         for(const d of done){if(d.parked)status.append(node('div',`${d.p.name}: ${d.parked}`));else if(d.run){const a=node('a',`${d.p.name}: started on ${d.n} computer(s) — watch it →`);a.href=`/software?run=${encodeURIComponent(d.run)}#deployments`;a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.button!==0)return;e.preventDefault();close();location.hash='deployments';if(typeof softwareDeployments!=='undefined'){softwareDeployments.reload();softwareDeployments.open(d.run);}};status.append(a,node('br'));}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -127,5 +128,48 @@ FROM unnest(ARRAY['EraseDevice','DeclarativeManagement']) t, unnest(ARRAY['queue
 	if got, err := st.SettleRestore(ctx); err != nil || got == nil || got.Total() != 0 {
 		raw, _ := json.Marshal(got)
 		t.Errorf("a restore with nothing outstanding: %s %v", raw, err)
+	}
+}
+
+// A schedule in a zone of its own keeps its local time when a restore moves
+// it past a clock change, which whole days of 24 hours would not do.
+func TestSettleRestoreKeepsTheLocalTime(t *testing.T) {
+	st := ownDatabase(t)
+	ctx := context.Background()
+	zone, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(zone)
+	// Half a year ago, on the other side of a clock change.
+	due := time.Date(now.Year(), now.Month()-6, 15, 22, 0, 0, 0, zone)
+	for table, kind := range map[string]string{"patch_schedules": "kind", "playbooks": "schedule_kind", "scheduled_actions": "kind"} {
+		extra, value := "", ""
+		if table == "scheduled_actions" {
+			if _, err := st.pool.Exec(ctx, `INSERT INTO software_packages (id, name) VALUES ('p1','tool')`); err != nil {
+				t.Fatal(err)
+			}
+			extra, value = ", package_id", ", 'p1'"
+		}
+		if _, err := st.pool.Exec(ctx, `INSERT INTO `+table+` (id, name, `+kind+`, time_of_day, timezone, next_run_at, enabled`+extra+`)
+VALUES ('z1', 'n', 'daily', '22:00', 'Europe/Berlin', $1, true`+value+`)`, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetSetting(ctx, SettingRestored, "now", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.SettleRestore(ctx)
+	if err != nil || got == nil || got.Recurring != 3 {
+		t.Fatalf("settled %+v, %v", got, err)
+	}
+	for _, table := range []string{"patch_schedules", "playbooks", "scheduled_actions"} {
+		var next time.Time
+		if err := st.pool.QueryRow(ctx, `SELECT next_run_at FROM `+table+` WHERE id = 'z1'`).Scan(&next); err != nil {
+			t.Fatal(err)
+		}
+		if local := next.In(zone); local.Format("15:04") != "22:00" || !next.After(time.Now()) || time.Until(next) > 25*time.Hour {
+			t.Errorf("%s: next run %v", table, local)
+		}
 	}
 }

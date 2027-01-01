@@ -278,7 +278,7 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
 
     kind        TEXT NOT NULL DEFAULT 'daily',     -- once | daily | weekly
     run_at      TIMESTAMPTZ,                       -- "once" only
-    time_of_day TEXT NOT NULL DEFAULT '03:00',     -- HH:MM UTC
+    time_of_day TEXT NOT NULL DEFAULT '03:00',     -- HH:MM in timezone (added below)
     weekday     INTEGER,                           -- 0 (Sunday) - 6, "weekly" only
 
     enabled     BOOLEAN NOT NULL DEFAULT true,
@@ -710,7 +710,7 @@ CREATE TABLE IF NOT EXISTS group_roles (
 -- target_os/target_site/target_agent is set, or all empty meaning "every
 -- agent") and either fires once (kind='once', run_at set, disabled after
 -- it fires) or on a recurring cadence (kind='daily'/'weekly', evaluated
--- against time_of_day/weekday in UTC — see patchSchedulerLoop). next_run_at
+-- against time_of_day/weekday in timezone — see patchSchedulerLoop). next_run_at
 -- is precomputed so the scheduler's poll is a cheap indexed lookup rather
 -- than recomputing every schedule's next occurrence every tick.
 CREATE TABLE IF NOT EXISTS patch_schedules (
@@ -723,7 +723,7 @@ CREATE TABLE IF NOT EXISTS patch_schedules (
     -- it existed) -- see the comment near that statement for semantics.
     kind          TEXT NOT NULL,              -- 'once' | 'daily' | 'weekly'
     run_at        TIMESTAMPTZ,                -- 'once' only
-    time_of_day   TEXT NOT NULL DEFAULT '',   -- 'HH:MM' UTC, 'daily'/'weekly' only
+    time_of_day   TEXT NOT NULL DEFAULT '',   -- 'HH:MM' in timezone (added below), 'daily'/'weekly' only
     weekday       INTEGER,                    -- 0 (Sunday) - 6, 'weekly' only
     enabled       BOOLEAN NOT NULL DEFAULT true,
     last_run_at   TIMESTAMPTZ,
@@ -1119,7 +1119,7 @@ CREATE INDEX IF NOT EXISTS idx_enforce_results_state ON enforce_results (policy_
 -- per step would be a table of mostly-null columns.
 --
 -- The schedule columns mirror patch_schedules deliberately: same kinds,
--- same UTC HH:MM, same weekday convention, so computeNextRun serves both
+-- same HH:MM and time zone, same weekday convention, so one function serves both
 -- and "daily at 03:00" cannot come to mean two different times.
 CREATE TABLE IF NOT EXISTS playbooks (
     id          TEXT PRIMARY KEY,
@@ -4616,3 +4616,9 @@ UPDATE scheduled_actions a SET notify_message_id = ''
  WHERE notify_message_id <> '' AND NOT EXISTS (SELECT 1 FROM eun_messages m WHERE m.id = a.notify_message_id);
 UPDATE tracked_products t SET package_id = ''
  WHERE package_id <> '' AND NOT EXISTS (SELECT 1 FROM software_packages p WHERE p.id = t.package_id);
+
+-- The zone a schedule's time_of_day and weekday are in. A row from before
+-- this column was in UTC, and goes on running when it did.
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC';
+ALTER TABLE scheduled_actions ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC';
+ALTER TABLE playbooks ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC';

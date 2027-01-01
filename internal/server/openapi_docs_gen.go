@@ -1186,6 +1186,7 @@ var typeDocs = map[string]typeDoc{
 			"OverrideWindows": "OverrideWindows patches endpoints whose maintenance windows are closed. Needs deploy.override_windows, both to save and, of the schedule's author, each time it fires.",
 			"PlanID":          "PlanID rolls every firing out ring by ring through this deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
 			"TargetAgents":    "TargetAgents freezes the schedule to a named set of endpoints, the same shape \"Deploy now\" takes. Resolved at fire time like every other target, so a machine that is offline that night is simply skipped.",
+			"Timezone":        "Timezone is the IANA name of the zone time_of_day and weekday are in, such as Europe/Berlin. A request with a time_of_day and no timezone means UTC.",
 			"WakeMinutes":     "WakeMinutes, 0 (off) to 60, wakes the schedule's offline targets with Wake-on-LAN when it fires and patches that many minutes later, so machines that were asleep are patched too. The wake uses the schedule author's management rights and needs endpoints.wake.",
 		},
 	},
@@ -2881,6 +2882,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"GroupID":     "OS and GroupID say which endpoints the playbook runs on; empty is every system and every endpoint. An update that leaves one out keeps what the playbook has.",
 			"OS":          "OS and GroupID say which endpoints the playbook runs on; empty is every system and every endpoint. An update that leaves one out keeps what the playbook has.",
+			"Timezone":    "Timezone is the IANA name of the zone time_of_day and weekday are in, such as Europe/Berlin. A request with a time_of_day and no timezone means UTC.",
 			"WakeMinutes": "WakeMinutes, 0 (off) to 60, makes each scheduled run wake the playbook's offline targets with Wake-on-LAN first and start that many minutes later. The wake is done with the management rights of whoever saved the playbook and needs endpoints.wake. Run now and triggers do not wake anything.",
 		},
 	},
@@ -5033,7 +5035,8 @@ var typeDocs = map[string]typeDoc{
 			"RestartWarnMinutes": "RestartMode is \"\" (do not restart), \"if_required\" or \"always\", after RestartWarnMinutes of warning, as for a Deploy now.",
 			"TargetAgents":       "TargetAgents freezes the schedule to a named set of endpoints (\"Specific endpoints\" in the console). Like every other target it is resolved at fire time against the online fleet, so a machine that is off that night is skipped rather than failing the run. Empty means the fields above decide.",
 			"TargetVulnID":       "TargetVulnID, when set, means this schedule came from a Risk & Compliance CVE's \"Schedule\" button — resolved at fire time to whichever online agents currently carry this vuln_id, instead of a frozen host list. Mutually exclusive with TargetOS/TargetSite/ TargetAgent in practice (the UI only ever sets one kind of target).",
-			"TimeOfDay":          "\"HH:MM\" UTC",
+			"TimeOfDay":          "\"HH:MM\" in Timezone",
+			"Timezone":           "Timezone is the IANA name of the zone TimeOfDay and Weekday are in.",
 			"WakeMinutes":        "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
 			"WakeStartedAt":      "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
 			"Weekday":            "0 (Sunday) - 6",
@@ -5042,6 +5045,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.Playbook": {
 		Fields: map[string]string{
 			"GroupDeleted":  "See EnforcePolicy.GroupDeleted: a playbook that lost its group targets nothing rather than everything.",
+			"Timezone":      "Timezone is the IANA name of the zone TimeOfDay and Weekday are in.",
 			"WakeMinutes":   "WakeMinutes, when above zero, makes each scheduled run wake the playbook's offline targets first and start that many minutes later. WakeStartedAt is set while a run is in that wait.",
 			"WakeStartedAt": "WakeMinutes, when above zero, makes each scheduled run wake the playbook's offline targets first and start that many minutes later. WakeStartedAt is set while a run is in that wait.",
 		},
@@ -5238,6 +5242,7 @@ var typeDocs = map[string]typeDoc{
 			"NotifyOnFinish":  "NotifyMessageID is an end-user notification shown on each target as the run starts; NotifyOnFinish raises a console notification when the run's last job finishes.",
 			"OverrideWindows": "The options a deployment from the Deploy window carries.",
 			"PlanID":          "PlanID, when set, rolls each firing out ring by ring through that deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
+			"Timezone":        "Timezone is the IANA name of the zone time_of_day and weekday are in, such as Europe/Berlin. A request with a time_of_day and no timezone means UTC.",
 			"WakeMinutes":     "WakeMinutes, 0 (off) to 60, makes each firing wake the schedule's offline targets with Wake-on-LAN first and deploy that many minutes later. The wake is done with the schedule author's management rights and needs endpoints.wake.",
 			"WakeStartedAt":   "WakeStartedAt is set while a firing is in that wait.",
 		},

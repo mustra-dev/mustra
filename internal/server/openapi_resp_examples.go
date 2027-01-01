@@ -924,6 +924,7 @@ const (
 		"schedule_kind": "weekly",
 		"time_of_day": "22:00",
 		"weekday": 2,
+		"timezone": "UTC",
 		"wake_minutes": 15,
 		"next_run_at": "2026-10-20T22:00:00Z"`
 
@@ -1396,6 +1397,7 @@ const (
 		"kind": "weekly",
 		"time_of_day": "03:00",
 		"weekday": 0,
+		"timezone": "UTC",
 		"wake_minutes": 15,
 		"enabled": true`
 
@@ -6092,6 +6094,7 @@ var respExamples = map[string]string{
 				"run_at": null,
 				"time_of_day": "22:00",
 				"weekday": 3,
+				"timezone": "UTC",
 				"enabled": true,
 				"last_run_at": "2026-10-14T22:00:04Z",
 				"next_run_at": "2026-10-21T22:00:00Z",
@@ -6120,6 +6123,7 @@ var respExamples = map[string]string{
 		"run_at": null,
 		"time_of_day": "22:00",
 		"weekday": 2,
+		"timezone": "UTC",
 		"enabled": true,
 		"last_run_at": null,
 		"next_run_at": "2026-10-20T22:00:00Z",
@@ -6146,6 +6150,7 @@ var respExamples = map[string]string{
 		"run_at": null,
 		"time_of_day": "22:00",
 		"weekday": 2,
+		"timezone": "UTC",
 		"enabled": true,
 		"last_run_at": "2026-10-20T22:00:03Z",
 		"next_run_at": "2026-10-27T22:00:00Z",

@@ -62,6 +62,10 @@ type ScheduledAction struct {
 	RunAt     *time.Time `json:"run_at,omitempty"`
 	TimeOfDay string     `json:"time_of_day"`
 	Weekday   *int       `json:"weekday,omitempty"`
+	// Timezone is the IANA name of the zone time_of_day and weekday are in,
+	// such as Europe/Berlin. A request with a time_of_day and no timezone
+	// means UTC.
+	Timezone string `json:"timezone"`
 
 	Enabled   bool       `json:"enabled"`
 	LastRunAt *time.Time `json:"last_run_at,omitempty" api:"readonly"`
@@ -76,7 +80,7 @@ const scheduledActionColumns = `id, name, package_id, operation, parameters,
        target_os, target_site, target_agent, kind, run_at, time_of_day, weekday,
        enabled, last_run_at, next_run_at, created_at, created_by, revision_id, follow_latest,
        agent_ids, group_ids, allow_reboot, force_remove, expire_seconds, override_windows,
-       notify_message_id, notify_on_finish, plan_id, wake_minutes, wake_started_at`
+       notify_message_id, notify_on_finish, plan_id, wake_minutes, wake_started_at, timezone`
 
 func scanScheduledAction(row pgx.Row) (*ScheduledAction, error) {
 	var a ScheduledAction
@@ -87,7 +91,7 @@ func scanScheduledAction(row pgx.Row) (*ScheduledAction, error) {
 		&a.CreatedAt, &a.CreatedBy, &a.RevisionID, &a.FollowLatest,
 		&a.AgentIDs, &a.GroupIDs, &a.AllowReboot, &a.ForceRemove, &a.ExpireSeconds,
 		&a.OverrideWindows, &a.NotifyMessageID, &a.NotifyOnFinish, &a.PlanID,
-		&a.WakeMinutes, &a.WakeStartedAt); err != nil {
+		&a.WakeMinutes, &a.WakeStartedAt, &a.Timezone); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(params, &a.Parameters)
@@ -145,21 +149,21 @@ func (s *Store) UpsertScheduledAction(ctx context.Context, a ScheduledAction) (*
 	}
 	waiting := inWakeWait("scheduled_actions", "kind", `CASE EXCLUDED.kind
       WHEN 'once' THEN scheduled_actions.run_at IS NOT DISTINCT FROM EXCLUDED.run_at
-      ELSE scheduled_actions.time_of_day = EXCLUDED.time_of_day END`)
+      ELSE scheduled_actions.time_of_day = EXCLUDED.time_of_day AND scheduled_actions.timezone = EXCLUDED.timezone END`)
 	q := `
 INSERT INTO scheduled_actions (id, name, package_id, operation, parameters,
                                target_os, target_site, target_agent, kind, run_at,
                                time_of_day, weekday, enabled, next_run_at, created_by, revision_id, follow_latest,
                                agent_ids, group_ids, allow_reboot, force_remove, expire_seconds,
-                               override_windows, notify_message_id, notify_on_finish, plan_id, wake_minutes)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
+                               override_windows, notify_message_id, notify_on_finish, plan_id, wake_minutes, timezone)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, package_id = EXCLUDED.package_id,
   operation = EXCLUDED.operation, parameters = EXCLUDED.parameters,
   target_os = EXCLUDED.target_os, target_site = EXCLUDED.target_site,
   target_agent = EXCLUDED.target_agent, kind = EXCLUDED.kind,
   run_at = EXCLUDED.run_at, time_of_day = EXCLUDED.time_of_day,
-  weekday = EXCLUDED.weekday, enabled = EXCLUDED.enabled,
+  weekday = EXCLUDED.weekday, timezone = EXCLUDED.timezone, enabled = EXCLUDED.enabled,
   next_run_at = CASE WHEN ` + waiting + ` THEN scheduled_actions.next_run_at ELSE EXCLUDED.next_run_at END,
   wake_started_at = CASE WHEN ` + waiting + ` THEN scheduled_actions.wake_started_at END,
   wake_minutes = EXCLUDED.wake_minutes, revision_id=EXCLUDED.revision_id, follow_latest=EXCLUDED.follow_latest,
@@ -174,7 +178,7 @@ RETURNING ` + scheduledActionColumns
 		a.TargetOS, a.TargetSite, a.TargetAgent, a.Kind, a.RunAt,
 		a.TimeOfDay, a.Weekday, a.Enabled, a.NextRunAt, a.CreatedBy, a.RevisionID, a.FollowLatest,
 		nonNilStrings(a.AgentIDs), nonNilStrings(a.GroupIDs), a.AllowReboot, a.ForceRemove, a.ExpireSeconds,
-		a.OverrideWindows, a.NotifyMessageID, a.NotifyOnFinish, a.PlanID, a.WakeMinutes))
+		a.OverrideWindows, a.NotifyMessageID, a.NotifyOnFinish, a.PlanID, a.WakeMinutes, orUTC(a.Timezone)))
 	if err != nil {
 		return nil, fmt.Errorf("upsert scheduled action: %w", err)
 	}

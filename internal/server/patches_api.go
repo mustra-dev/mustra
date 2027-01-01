@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/patchpolicy"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -591,6 +592,10 @@ type createPatchScheduleRequest struct {
 	RunAt       *time.Time `json:"run_at,omitempty"`
 	TimeOfDay   string     `json:"time_of_day,omitempty"`
 	Weekday     *int       `json:"weekday,omitempty"`
+	// Timezone is the IANA name of the zone time_of_day and weekday are in,
+	// such as Europe/Berlin. A request with a time_of_day and no timezone
+	// means UTC.
+	Timezone string `json:"timezone,omitempty"`
 	// OverrideWindows patches endpoints whose maintenance windows are
 	// closed. Needs deploy.override_windows, both to save and, of the
 	// schedule's author, each time it fires.
@@ -616,6 +621,11 @@ func (s *Server) readPatchSchedule(w http.ResponseWriter, r *http.Request) (stor
 		return none, false
 	}
 
+	zone, err := maintenance.Zone(req.Timezone)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return none, false
+	}
 	var nextRunAt *time.Time
 	switch req.Kind {
 	case "once":
@@ -626,7 +636,7 @@ func (s *Server) readPatchSchedule(w http.ResponseWriter, r *http.Request) (stor
 		at := req.RunAt.UTC()
 		nextRunAt = &at
 	case "daily", "weekly":
-		next, err := computeNextRun(req.Kind, req.TimeOfDay, req.Weekday, time.Now().UTC())
+		next, err := maintenance.NextRun(req.Kind, req.TimeOfDay, req.Weekday, zone, time.Now().UTC())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return none, false
@@ -665,7 +675,7 @@ func (s *Server) readPatchSchedule(w http.ResponseWriter, r *http.Request) (stor
 		Name: req.Name, TargetOS: req.TargetOS, TargetSite: req.TargetSite,
 		TargetAgent: req.TargetAgent, TargetAgents: req.TargetAgents, TargetVulnID: req.TargetVulnID,
 		Kind: req.Kind, RunAt: req.RunAt, TimeOfDay: req.TimeOfDay,
-		Weekday: req.Weekday, Enabled: true, NextRunAt: nextRunAt, CreatedBy: u.Username, PlanID: req.PlanID,
+		Weekday: req.Weekday, Timezone: zone, Enabled: true, NextRunAt: nextRunAt, CreatedBy: u.Username, PlanID: req.PlanID,
 		WakeMinutes: req.WakeMinutes, RestartMode: restart.Mode, RestartWarnMinutes: restart.WarnMinutes,
 		OverrideWindows: req.OverrideWindows,
 	}, true
@@ -673,7 +683,7 @@ func (s *Server) readPatchSchedule(w http.ResponseWriter, r *http.Request) (stor
 
 // patchScheduleAudit is what the audit row of a saved schedule says about it.
 func patchScheduleAudit(sched *store.PatchSchedule) map[string]any {
-	return map[string]any{"id": sched.ID, "enabled": sched.Enabled, "next_run_at": sched.NextRunAt,
+	return map[string]any{"id": sched.ID, "enabled": sched.Enabled, "next_run_at": sched.NextRunAt, "timezone": sched.Timezone,
 		"targets":  describePatchTarget(sched.TargetOS, sched.TargetSite, sched.TargetAgent, sched.TargetVulnID),
 		"selected": len(sched.TargetAgents), "plan_id": sched.PlanID,
 		"restart_mode": sched.RestartMode, "override_windows": sched.OverrideWindows}
@@ -797,7 +807,7 @@ func (s *Server) handleSetPatchScheduleEnabled(w http.ResponseWriter, r *http.Re
 	// minute, whatever time of day it happened to be.
 	var next *time.Time
 	if req.Enabled {
-		computed, cerr := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
+		computed, cerr := maintenance.NextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, sched.Timezone, time.Now().UTC())
 		if cerr != nil {
 			http.Error(w, cerr.Error(), http.StatusBadRequest)
 			return
