@@ -4,6 +4,59 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.60.0 — 2027-01-01
+
+Server 1.60.0 and agents 1.50.0. Update the server first; older agents keep working. No manual step.
+
+What behaves differently afterwards:
+- **Saving a question with a field that does not exist is refused,** also through the API, and the answer names the field. It
+  was saved and matched nothing. A field that a question already has stays allowed, so the question can still be changed.
+- **Running an install command again keeps the flags you added to the agent's service.**
+- **Only the newest backup of a replaced certificate or credential is kept** (agent 1.50.0). Older `.mustra-bak-…` copies
+  beside the file, which hold the old private key, are deleted after the next successful change.
+- **Uninstalling the agent keeps files in Reveal's quarantine.** The folder `reveal-quarantine` stays behind.
+
+### Added
+- **Deploying an update warns when an endpoint has a newer version than the target,** in the list of endpoints and in the
+  confirmation. The applicability API has `newer_than_target`.
+- Encrypted configuration in backups accepts the longer `age1pq1…` keys that newer versions of `age-keygen` make.
+- `GET /api/access/me` lists the endpoints a limited role may act on, as `agent_ids`.
+
+### Fixed
+Installing and uninstalling:
+- **Install commands work as root without `sudo` and behind a proxy,** and say so when `curl` is missing. Installing over SSH
+  also works without `bash` or `curl`.
+- **Windows: a failed update starts the old agent again,** and uninstalling from Apps works without an elevated shell.
+- macOS: the installer waits for the agent before it says that it failed, and uninstalling removes the log.
+- **Home Assistant: a new install command enrolls a revoked endpoint again** (add-on 1.2.2).
+- Setting up a server explains certificate errors, refuses a URL given as the public hostname, and no longer damages an
+  `.env` without a newline at the end.
+
+Console:
+- **Pressing Save twice no longer creates a second report, Reveal rule or rule set,** and a slow save no longer overwrites
+  another one that was opened in the meantime. The same goes for provisioning images and machines.
+- **The endpoint page offers only what your role may do,** and says why the rest is missing. On an endpoint outside your
+  management rights it offers no actions.
+- **The endpoint list no longer misses a change that arrives while the page is loading.**
+- Editing an archived threat briefing no longer puts it back among the active ones.
+- Opening another threat briefing, or starting a new Reveal quick search, no longer shows the late answer of the one before.
+- Editing a network survey keeps its retired endpoints, and saving a Self Service category keeps what you typed in others.
+- Settings that are refused store nothing, where the API stored the parts before the mistake.
+- A patch job whose maintenance window is open while its endpoint is offline says so. It expired with "Maintenance window did
+  not open".
+- The suggested name of a schedule in the Deploy window follows the operation, cloning a built-in sensor opens the editor,
+  and provisioning says that it is turned off to people who cannot change its settings.
+
+These need agent 1.50.0:
+- **A certificate or secret whose reload command leaves a program running no longer hangs.** It held up every later
+  certificate, secret and temporary-account job on that endpoint until the agent restarted. Updates by community scripts and
+  Homebrew installs had the same wait.
+- **Sensors, custom sensors and the software scan count the time a Linux or macOS machine sleeps.** A daily sensor on a laptop
+  that is open eight hours a day ran every third day.
+- **Windows restarts the agent's service when it ends with an error.** It counted as stopped on purpose.
+- **The agent's own log stays bounded** on Windows while the agent runs, and on macOS, Alpine and FreeBSD.
+- Uninstalling removes the agent's browser registration.
+
 ## 1.59.0 — 2027-01-01
 
 Server 1.59.0 and agents 1.49.0. Update the server first; older agents keep working. No manual step.
