@@ -6,10 +6,15 @@ RUN apk add --no-cache ca-certificates
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG TARGETOS
 ARG TARGETARCH
+# pg_dump and psql, for Administration -> Backup: without them every backup and
+# restore fails. Keep the major the same as in Dockerfile.server and as the
+# postgres service in docker-compose.yml (pg_dump refuses a newer server).
 # apk upgrade: the pinned base digest only moves with Alpine's point
 # releases, and security fixes (OpenSSL, zlib) land in the repository first.
-RUN apk upgrade --no-cache \
-    && mkdir -p /var/lib/mustra/output /var/lib/mustra/package-files \
+# The package mirror times out now and then, which should not fail a release.
+RUN n=0; until apk upgrade --no-cache && apk add --no-cache postgresql18-client; do \
+        n=$((n+1)); [ $n -lt 4 ] || exit 1; sleep $((n*10)); done \
+    && mkdir -p /var/lib/mustra/output /var/lib/mustra/package-files /var/lib/mustra/evidence \
     && chown -R 65532:65532 /var/lib/mustra
 COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # Keep the common agent layer before the server, so server-only releases

@@ -586,7 +586,7 @@ which reads the same on both.
 
 The server image's `pg_dump`/`psql` are pinned to the same major as the
 service for a reason: `pg_dump` refuses to dump a server newer than itself, so
-bump the `postgresql<major>-client` package in `Dockerfile.server` in the same
+bump the `postgresql<major>-client` package in `Dockerfile.server` and `Dockerfile.image` in the same
 change, or Administration → Backup starts failing quietly. A client ahead of
 the server is fine, so rebuild the server image before the upgrade and it
 covers both sides of the window.
