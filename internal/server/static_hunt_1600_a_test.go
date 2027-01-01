@@ -85,3 +85,20 @@ const brief = archived => ({ id: "tb-1", kind: "custom", custom: { title: "T", c
 done([save(brief(true)), save(brief(false)), save({ id: "CVE-1", kind: "kev", title: "K", cves: [], refs: [] }), save(null)]);`,
 		`[true, false, false, false]`)
 }
+
+// The briefing opened last is the one shown, whatever order answers come in,
+// and one that could not be loaded does not leave an empty form to save.
+func TestLateBriefingDoesNotReplaceTheOpenOne(t *testing.T) {
+	runPageScript(t, formStub+threatForm+`
+const loadList = () => {};
+`+staticPart(t, "threats.html", "function route()", `document.getElementById("tb-back")`)+
+		staticPart(t, "threats.html", "async function loadDetail", "function panel(p)")+`
+const openEditor = d => shown.push("edit " + (d ? d.id : "new"));
+const at = h => { location.hash = h; route(); };
+(async () => {
+  at("#a"); at("#b"); waiting[1](answer(200, { id: "b" })); await tick(); waiting[0](answer(200, { id: "a" })); await tick();
+  at("#edit/a"); at("#new"); waiting[2](answer(200, { id: "a" })); await tick();
+  at("#edit/gone"); waiting[3](answer(404, "no such briefing")); await tick();
+  done([shown, lastDetail.id, element("tb-edit-view").hidden, element("tb-detail-view").hidden, element("tb-detail").innerHTML.includes("no such briefing")]);
+})();`, `[["detail b", "edit new"], "b", true, false, true]`)
+}
