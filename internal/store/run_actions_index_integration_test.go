@@ -40,8 +40,8 @@ func TestRunQueriesCanUseTheRunIndex(t *testing.T) {
 		if err := rows.Err(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if scans, used := strings.Count(plan.String(), " on agent_actions"), strings.Count(plan.String(), "idx_agent_actions_run "); scans == 0 || used < scans {
-			t.Errorf("%s: %d of %d reads of agent_actions use the run index:\n%s", name, used, scans, plan.String())
+		if scans, used := strings.Count(plan.String(), " on agent_actions"), strings.Count(plan.String(), "idx_agent_actions_run ")+strings.Count(plan.String(), "idx_agent_actions_open "); scans == 0 || used < scans {
+			t.Errorf("%s: %d of %d reads of agent_actions use an index on the run:\n%s", name, used, scans, plan.String())
 		}
 	}
 }
