@@ -49,6 +49,7 @@ func (s *Store) acceptDeploy(j proto.DeployJob) error {
 		if b.Get([]byte(j.ID)) != nil {
 			return nil
 		}
+		j.ExpiresAt = localExpiry(j, time.Now())
 		st := deployState{Job: j, Status: "queued", Done: map[string]bool{}, Branches: map[string]bool{}, Updated: time.Now()}
 		raw, e := json.Marshal(st)
 		if e != nil {
@@ -57,6 +58,21 @@ func (s *Store) acceptDeploy(j proto.DeployJob) error {
 		return b.Put([]byte(j.ID), raw)
 	})
 }
+
+// clockOff is how far this endpoint's clock has to be ahead of the server's
+// before a job's expiry is moved for it. A job spends seconds on its way.
+const clockOff = time.Minute
+
+// localExpiry is when the job expires by this endpoint's clock. With one that
+// was hours ahead every job had expired on arrival. It is never moved earlier:
+// on a clock that is behind, a job only gets longer.
+func localExpiry(j proto.DeployJob, now time.Time) time.Time {
+	if ahead := now.Sub(j.SentAt); !j.ExpiresAt.IsZero() && !j.SentAt.IsZero() && ahead > clockOff {
+		return j.ExpiresAt.Add(ahead)
+	}
+	return j.ExpiresAt
+}
+
 func (s *Store) saveDeploy(st *deployState) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b, e := tx.CreateBucketIfNotExists(deployBucket)

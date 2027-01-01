@@ -195,6 +195,9 @@ type DeployJob struct {
 	// sees it matter.
 	OverrideWindows bool      `json:"override_windows,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
+	// SentAt is the server's time as it sends the job, by which an endpoint
+	// with a wrong clock can tell when ExpiresAt is. Not kept.
+	SentAt time.Time `json:"sent_at,omitzero"`
 }
 
 type DeployPackagePlan struct {

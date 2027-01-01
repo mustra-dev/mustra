@@ -118,3 +118,41 @@ func TestDeployRebootIsNotAClockCorrection(t *testing.T) {
 		t.Fatalf("after the restart: %v", e)
 	}
 }
+
+// On an endpoint whose clock was hours ahead every deployment had expired the
+// moment it arrived.
+func TestDeployExpiryOnAWrongClock(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name            string
+		sent, expires   time.Time
+		stays, unexpiry bool
+	}{
+		{"clock right", now.Add(-time.Second), now.Add(time.Hour), true, true},
+		{"five hours ahead", now.Add(-5 * time.Hour), now.Add(-4 * time.Hour), false, true},
+		{"two hours behind", now.Add(2 * time.Hour), now.Add(3 * time.Hour), true, true},
+		{"from an older server", time.Time{}, now.Add(-4 * time.Hour), true, false},
+		{"never expires", now.Add(-5 * time.Hour), time.Time{}, true, true},
+	} {
+		r := deployTestRunner(t)
+		job := proto.DeployJob{ID: "clock", Packages: []proto.DeployPackagePlan{{PackageID: "app"}}, SentAt: c.sent, ExpiresAt: c.expires}
+		if e := r.a.store.acceptDeploy(job); e != nil {
+			t.Fatal(e)
+		}
+		states, e := r.a.store.deployStates()
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, st := range states {
+			if st.Job.ID != "clock" {
+				continue
+			}
+			if got := st.Job.ExpiresAt; got.Equal(c.expires) != c.stays || (&deployRunner{st: &st}).expired() == c.unexpiry {
+				t.Errorf("%s: expires %v, was %v", c.name, got, c.expires)
+			}
+			if d := st.Job.ExpiresAt.Sub(now.Add(time.Hour)).Abs(); c.name == "five hours ahead" && d > time.Minute {
+				t.Errorf("%s: an hour's job expires %v off", c.name, d)
+			}
+		}
+	}
+}
