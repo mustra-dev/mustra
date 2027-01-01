@@ -26,3 +26,30 @@ categories = [{ id: "a", name: "A2", icon: "" }, { id: "c", name: "C2", icon: ""
 renderCategories();
 done(show());`, `[["a", "A2", ""], ["c", "C2", ""], ["b", "typed", "star"]]`)
 }
+
+// Saving a machine answers late, and emptied the form of the one opened
+// meanwhile.
+func TestSavedMachineLeavesTheOpenMachineAlone(t *testing.T) {
+	for now, want := range map[string]string{
+		`openMachine({ id: "b", name: "B", mac: "02:00:00:00:00:02" })`: `["Edit B", "02:00:00:00:00:02", "B", ""]`,
+		`null`: `["Add a machine", "", "", ""]`,
+	} {
+		for _, status := range []string{"200", "400"} {
+			want := want
+			if status == "400" && now == "null" {
+				want = `["Edit A", "02:00:00:00:00:01", "A", "not saved: no"]`
+			}
+			runPageScript(t, formStub+onClickOnceJS(t)+`
+let editingMachine = null; const showToast = () => {}, fillVars = () => {}, readVars = () => ({}), loadMachines = () => {};
+const send = async (m, u) => { const r = await fetch(u); if (!r.ok) throw new Error("no"); return { data: {} }; };
+`+staticPart(t, "provisioning.html", "let machineTurn", "// --- installs")+`
+(async () => {
+  openMachine({ id: "a", name: "A", mac: "02:00:00:00:00:01" });
+  const save = element("m-save").handlers.click();
+  `+now+`;
+  waiting[0](answer(`+status+`, {})); await save; await tick();
+  done([element("m-title").textContent, element("m-mac").value, element("m-name").value, element("m-status").textContent]);
+})();`, want)
+		}
+	}
+}

@@ -562,7 +562,9 @@ async function arm(id, on) {
   loadMachines();
 }
 
+let machineTurn = 0; // counts the forms opened, so a late answer knows its own
 function openMachine(m) {
+  machineTurn++;
   editingMachine = m || null;
   document.getElementById("m-title").textContent = m ? "Edit " + (m.name || m.mac) : "Add a machine";
   document.getElementById("m-mac").value = m ? m.mac : "";
@@ -576,16 +578,20 @@ function openMachine(m) {
   if (m) document.getElementById("m-mac").focus();
 }
 document.getElementById("m-cancel").addEventListener("click", () => openMachine(null));
-document.getElementById("m-save").addEventListener("click", async () => {
+onClickOnce(document.getElementById("m-save"), async () => {
+  const turn = machineTurn;
   const st = document.getElementById("m-status"); st.textContent = "saving…";
   const body = { mac: document.getElementById("m-mac").value.trim(), name: document.getElementById("m-name").value.trim(),
     image_id: document.getElementById("m-image").value, variables: readVars("mv-"), admin_password: document.getElementById("m-password").value };
   try {
     await send(editingMachine ? "PUT" : "POST", editingMachine ? "/api/provisioning/machines/" + encodeURIComponent(editingMachine.id) : "/api/provisioning/machines", body);
-    openMachine(null);
-    showToast("Machine saved", "ok");
+    showToast(turn === machineTurn ? "Machine saved" : `${body.name || body.mac} saved`, "ok");
+    if (turn === machineTurn) openMachine(null);
     loadMachines();
-  } catch (err) { st.textContent = "not saved: " + err.message; }
+  } catch (err) {
+    if (turn === machineTurn) st.textContent = "not saved: " + err.message;
+    else showToast(`${body.name || body.mac}: not saved: ${err.message}`, "error");
+  }
 });
 
 // --- installs ---------------------------------------------------------------
