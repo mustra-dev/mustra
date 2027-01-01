@@ -57,5 +57,6 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	})
 	s.logger.Info("endpoint removed from inventory", "hostname", hostname, "agent_id", id,
 		"actor", auth.CurrentUser(r.Context()).Username)
+	s.refreshAgentHub(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
