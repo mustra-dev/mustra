@@ -25,3 +25,38 @@ draw("Firefox · Install"); draw("Firefox · Uninstall");
 w.name = "Clean up"; draw("Firefox · Install");
 done(seen);`, `["Firefox · Install", "Firefox · Uninstall", "Clean up"]`)
 }
+
+// An upload takes minutes. When it ended, its image became the one being
+// edited, and Save wrote the form of another image over it.
+func TestFinishedUploadLeavesTheOpenImageAlone(t *testing.T) {
+	runPageScript(t, formStub+`
+class FormData { append() {} }
+let editingImage = null; const showToast = () => {}, drawn = [], renderAssetRows = f => drawn.push(f), loadImages = () => {};
+`+staticPart(t, "provisioning.html", "async function uploadAsset", "function openImage")+`
+(async () => {
+  const seen = [], a = { id: "a", family: "ubuntu" }, b = { id: "b", family: "windows" };
+  for (const now of [b, null, a]) {
+    editingImage = a; drawn.length = 0;
+    const up = uploadAsset("kernel", { name: "vmlinuz" });
+    editingImage = now; element("i-status").textContent = "";
+    waiting.pop()(answer(200, { id: "a", family: "ubuntu", assets: { kernel: {} } })); await up;
+    seen.push([editingImage && editingImage.id, drawn.length, element("i-status").textContent]);
+  }
+  done(seen);
+})();`, `[["b", 0, ""], [null, 0, ""], ["a", 1, "uploaded vmlinuz"]]`)
+}
+
+// Saving an image answers late too.
+func TestSavedImageLeavesTheOpenImageAlone(t *testing.T) {
+	runPageScript(t, formStub+`
+let editingImage = { id: "a", family: "ubuntu", assets: {} };
+let imageTurn = 0, showToast = () => {}; const readVars = () => ({}), renderAssetRows = () => {}, loadImages = () => {};
+const send = (m, u) => new Promise(r => { calls.push([m, u]); waiting.push(r); });
+`+staticPart(t, "provisioning.html", `onClickOnce(document.getElementById("i-save")`, "// --- machines")+onClickOnceJS(t)+`
+(async () => {
+  const save = element("i-save").handlers.click();
+  editingImage = { id: "b" }; imageTurn++; element("i-status").textContent = "";
+  waiting[0]({ data: { id: "a", name: "A" } }); await save;
+  done([calls[0], editingImage.id, element("i-title").textContent]);
+})();`, `[["PUT", "/api/provisioning/images/a"], "b", ""]`)
+}
