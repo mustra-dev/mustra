@@ -27,7 +27,7 @@ func TestCoalesceLoopBoundsRebuilds(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		coalesceLoop(ctx, kick, interval, func() bool { return true }, func(context.Context) {
+		coalesceLoop(ctx, kick, func() time.Duration { return interval }, func() bool { return true }, func(context.Context) {
 			runs.Add(1)
 			started <- struct{}{}
 			<-release
@@ -84,7 +84,7 @@ func TestCoalesceLoopSkipsWhileInactive(t *testing.T) {
 	kick := make(chan struct{}, 1)
 	var runs atomic.Int64
 	var active atomic.Bool
-	go coalesceLoop(ctx, kick, 10*time.Millisecond, active.Load, func(context.Context) { runs.Add(1) })
+	go coalesceLoop(ctx, kick, func() time.Duration { return 10 * time.Millisecond }, active.Load, func(context.Context) { runs.Add(1) })
 	kick <- struct{}{}
 	time.Sleep(50 * time.Millisecond)
 	if runs.Load() != 0 {
@@ -118,5 +118,14 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition not met within 5s")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A small fleet's list stays live; a large one's is megabytes each time.
+func TestAgentHubIntervalGrowsWithTheFleet(t *testing.T) {
+	for n, want := range map[int]time.Duration{0: time.Second, 499: time.Second, 3000: 7 * time.Second, 100000: 10 * time.Second} {
+		if got := agentHubInterval(n); got != want {
+			t.Errorf("%d endpoints: every %s, want %s", n, got, want)
+		}
 	}
 }

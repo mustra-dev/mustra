@@ -261,6 +261,37 @@ function platformConditions(a) {
   return conds;
 }
 
+// An endpoint's cells, in the page's own column order.
+function agentCells(a) {
+  return [
+    { sort: a.online ? 1 : 0, html: `<span class="badge-pill ${a.online ? "online" : "offline"}">${a.online ? "online" : "offline"}</span>` },
+    { html: `<a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname)}</a>` },
+    { html: escapeHtml(osDisplay(a)) },
+    { html: escapeHtml(a.site) },
+    { html: escapeHtml((a.ips || []).join(", ") || "—") },
+    { sort: a.last_heartbeat || "", html: fmtAgo(a.last_heartbeat) },
+    { html: `<code class="mono">${escapeHtml(a.agent_id)}</code>` },
+  ];
+}
+
+// The rows in the table: each endpoint's ID, its cells as written and where
+// they are. The agent stream sends the whole fleet every few seconds, and
+// writing thousands of rows anew for a few heartbeats froze the page, lost
+// the selected text and closed a link's menu.
+let drawnAgents = [];
+function updateAgentRows(list, rows) {
+  if (drawnAgents.length !== list.length || !drawnAgents.every((d, i) => d.id === list[i].agent_id && d.tds[0].isConnected)) return false;
+  drawnAgents.forEach((d, i) => {
+    rows[i].forEach((c, col) => {
+      const was = d.cells[col], td = d.tds[col];
+      if (was.sort !== c.sort) td.dataset.sort = c.sort;
+      if (was.html !== c.html) { delete td.dataset.os; td.innerHTML = c.html; } // a system gets its icon again
+    });
+    d.cells = rows[i];
+  });
+  return true;
+}
+
 function applyAgentFilter() {
   const searchEl = document.getElementById("topbar-search");
   const q = (searchEl ? searchEl.value : "").toLowerCase().trim();
@@ -279,17 +310,12 @@ function applyAgentFilter() {
     body.innerHTML = '<tr><td class="empty" colspan="7">no endpoints match your search</td></tr>';
     return;
   }
-  body.innerHTML = filtered.map(a => `
-    <tr>
-      <td data-sort="${a.online ? 1 : 0}"><span class="badge-pill ${a.online ? "online" : "offline"}">${a.online ? "online" : "offline"}</span></td>
-      <td><a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname)}</a></td>
-      <td>${escapeHtml(osDisplay(a))}</td>
-      <td>${escapeHtml(a.site)}</td>
-      <td>${escapeHtml((a.ips || []).join(", ") || "—")}</td>
-      <td data-sort="${escapeHtml(a.last_heartbeat || "")}">${fmtAgo(a.last_heartbeat)}</td>
-      <td><code class="mono">${escapeHtml(a.agent_id)}</code></td>
-    </tr>
-  `).join("");
+  const rows = filtered.map(agentCells);
+  if (!updateAgentRows(filtered, rows)) {
+    body.innerHTML = rows.map(cells => `<tr>${cells.map(c =>
+      `<td${c.sort === undefined ? "" : ` data-sort="${escapeHtml(c.sort)}"`}>${c.html}</td>`).join("")}</tr>`).join("");
+    drawnAgents = filtered.map((a, i) => ({ id: a.agent_id, cells: rows[i], tds: [...body.rows[i].cells] }));
+  }
   const dt = initDataTable(body.closest("table"), { storageKey: "endpoints" });
   if (dt) dt.refresh();
 }
