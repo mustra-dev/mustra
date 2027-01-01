@@ -40,13 +40,17 @@ type RemoteSession struct {
 }
 
 func (s *Store) CreateRemoteSession(ctx context.Context, r RemoteSession) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO remote_sessions (id, agent_id, hostname, username, protocol, provider, grant_id, guac_token, expires_at,
+	tag, err := s.pool.Exec(ctx, `INSERT INTO remote_sessions (id, agent_id, hostname, username, protocol, provider, grant_id, guac_token, expires_at,
 			token_hash, recording, reason, jit_username, jit_state, jit_next_try_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, CASE WHEN $14 = 'active' THEN now() END)`,
+		SELECT $1, a.agent_id, $3,$4,$5,$6,$7,$8,$9::timestamptz,$10,$11,$12,$13,$14, CASE WHEN $14 = 'active' THEN now() END
+		FROM agents a WHERE a.agent_id = $2 FOR KEY SHARE`,
 		r.ID, r.AgentID, r.Hostname, r.Username, r.Protocol, r.Provider, r.GrantID, r.GuacToken, r.ExpiresAt,
 		r.TokenHash, r.Recording, r.Reason, r.JITUsername, r.JITState)
 	if err != nil {
 		return fmt.Errorf("create remote session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("create remote session on %q: %w", r.AgentID, ErrUnknownAgent)
 	}
 	return nil
 }
@@ -127,11 +131,14 @@ func (s *Store) EndRemoteSession(ctx context.Context, id, reason string) error {
 }
 
 // RemoteJITToRemove lists ended sessions whose temporary account the
-// endpoint has not yet confirmed removed and whose next attempt is due.
+// endpoint has not yet confirmed removed and whose next attempt is due. An
+// endpoint removed from the inventory is asked for some hours, not for ever:
+// most are gone, and the agent removes the account by itself at its deadline.
 func (s *Store) RemoteJITToRemove(ctx context.Context) ([]RemoteSession, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, agent_id, hostname, username, protocol, jit_username, jit_attempts
 		FROM remote_sessions
 		WHERE jit_state = 'active' AND ended_at IS NOT NULL AND (jit_next_try_at IS NULL OR jit_next_try_at <= now())
+			AND (jit_attempts < 10 OR EXISTS (SELECT 1 FROM agents a WHERE a.agent_id = remote_sessions.agent_id))
 		ORDER BY ended_at LIMIT 100`)
 	if err != nil {
 		return nil, fmt.Errorf("temporary accounts to remove: %w", err)

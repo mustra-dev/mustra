@@ -219,6 +219,9 @@ func (s *Store) PurgeRetiredAgents(ctx context.Context, purgeAfter time.Duration
 	if err != nil {
 		return 0, fmt.Errorf("purge retired agents: %w", err)
 	}
+	if err := s.closeSessionsOfRemovedAgents(ctx); err != nil {
+		return tag.RowsAffected(), err
+	}
 	return tag.RowsAffected(), s.forgetQuarantines(ctx)
 }
 
