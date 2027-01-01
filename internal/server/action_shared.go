@@ -4,8 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/netip"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -330,4 +334,62 @@ func (s *Server) attributeReach(ctx context.Context, id string) ([]string, error
 		}
 	}
 	return ids, err
+}
+
+// resolvePush names the endpoint a push would install the agent on again, as
+// root, when its target is one. A host that is no endpoint yet is nobody's.
+func resolvePush(s *Server, _ *http.Request, body []byte) (endpointAction, error) {
+	var b pushRequest
+	_ = json.Unmarshal(body, &b)
+	target := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(b.Target), "."))
+	return endpointAction{Summary: "push the agent to " + target, Fleet: func(ctx context.Context) ([]string, error) {
+		agents, err := s.store.ListAgents(ctx, s.staleAfter())
+		if err != nil || target == "" {
+			return nil, err
+		}
+		return endpointsAt(agents, target, pushAddresses(ctx, target)), nil
+	}}, nil
+}
+
+// pushAddresses is the addresses a push to target could connect to.
+func pushAddresses(ctx context.Context, target string) map[netip.Addr]bool {
+	out := map[netip.Addr]bool{}
+	if ip, err := netip.ParseAddr(target); err == nil {
+		out[ip.Unmap().WithZone("")] = true
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// A name that does not resolve cannot be pushed to either.
+	found, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", target)
+	for _, ip := range found {
+		out[ip.Unmap().WithZone("")] = true
+	}
+	return out
+}
+
+// endpointsAt is the endpoints in the fleet that go by the name or have one
+// of the addresses. A retired endpoint's address may be another machine's by
+// now.
+func endpointsAt(agents []store.AgentRecord, name string, addrs map[netip.Addr]bool) []string {
+	short, _, _ := strings.Cut(name, ".")
+	_, err := netip.ParseAddr(name)
+	isName := err != nil
+	var ids []string
+	for _, a := range agents {
+		if !a.Managed {
+			continue
+		}
+		host := strings.ToLower(strings.TrimSuffix(a.Hostname, "."))
+		at := isName && host != "" && (host == name || host == short)
+		for _, raw := range a.IPs {
+			// A loopback address is every endpoint's own.
+			ip, err := netip.ParseAddr(raw)
+			at = at || err == nil && !ip.IsLoopback() && addrs[ip.Unmap().WithZone("")]
+		}
+		if at {
+			ids = append(ids, a.AgentID)
+		}
+	}
+	return ids
 }

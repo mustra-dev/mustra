@@ -311,3 +311,19 @@ func TestDeletingAnAttributeNeedsRightsOverItsEndpoints(t *testing.T) {
 	f.refused("one set on another endpoint", del, "", "id", attribute(f.other))
 	f.allowed("one only mine have", del, "", "id", attribute(f.mine))
 }
+
+// A push installs the agent again, as root, on whatever answers there.
+func TestPushingToAnEndpointNeedsRightsOverIt(t *testing.T) {
+	f := newRightsFixture(t)
+	f.sql(`UPDATE agents SET ips = '{192.0.2.7}', hostname = 'rights-other' WHERE agent_id = $1`, f.other)
+	f.sql(`UPDATE agents SET ips = '{192.0.2.8}' WHERE agent_id = $1`, f.mine)
+	const push = "POST /api/deploy/push"
+	for _, target := range []string{"192.0.2.7", " 192.0.2.7 ", "::ffff:192.0.2.7", "Rights-Other", "rights-other.example.invalid"} {
+		f.refused("push to "+target, push, `{"target":"`+target+`","credential_id":"none"}`)
+	}
+	for _, target := range []string{"192.0.2.8", "192.0.2.9"} {
+		if w := f.send(push, `{"target":"`+target+`","credential_id":"none"}`); w.Code == http.StatusForbidden {
+			t.Errorf("push to %s: %d %q", target, w.Code, w.Body)
+		}
+	}
+}

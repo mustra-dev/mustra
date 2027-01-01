@@ -284,6 +284,8 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"DELETE /api/certificates/apps/connections/{id}": {Resolve: overShared("id",
 			"this connection's credentials are already pushed to", (*Server).credConnectionReach)},
 		"DELETE /api/asset-attributes/{id}": {Resolve: overShared("id", "this attribute is already set on", (*Server).attributeReach)},
+		// A push to a host that has the agent installs it again, as root.
+		"POST /api/deploy/push": {Resolve: resolvePush},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the
