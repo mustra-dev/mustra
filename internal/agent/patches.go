@@ -1309,6 +1309,13 @@ func aptUnmetReason(out string) string {
 	return "apt could not resolve it"
 }
 
+// listsUntilRestart says whether an update installed there stays on the list
+// until the restart that finishes it. A package manager drops it at once, a
+// kernel too: one still listed was held back, by a pin for example.
+func listsUntilRestart(goos string) bool { return goos == "darwin" || goos == "windows" }
+
+var listedUntilRestart = listsUntilRestart(runtime.GOOS)
+
 // patchesStillPending checks the job's work against the machine: the
 // updates it set out to install (by name) that are still reported
 // pending afterwards. Split into those waiting only on a restart and the
@@ -1322,7 +1329,7 @@ func patchesStillPending(targeted []string, after []proto.PatchInfo) (needRestar
 		if !want[p.Name] {
 			continue
 		}
-		if p.RestartRequired {
+		if p.RestartRequired && listedUntilRestart {
 			needRestart = append(needRestart, p.Name)
 		} else {
 			notInstalled = append(notInstalled, p.Name)

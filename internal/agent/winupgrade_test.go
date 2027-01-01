@@ -117,6 +117,7 @@ func TestRolledBackUpgradeIsNotInstalled(t *testing.T) {
 		}
 		return "because"
 	}
+	setListedUntilRestart(t, "windows")
 	v := patchVerification{Names: []string{feature, "KB1"}}
 	for _, c := range []struct {
 		name, running string
