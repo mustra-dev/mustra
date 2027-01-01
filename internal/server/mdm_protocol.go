@@ -62,14 +62,21 @@ func (s *Server) handleMDMEnroll(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	tokenID, err := s.store.UseMDMEnrollToken(ctx, hashToken(token))
+	open, err := s.store.MDMEnrollTokenOpen(ctx, hashToken(token))
 	if err != nil {
 		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
 		return
 	}
-	if tokenID == "" {
+	if !open {
 		// Unknown, revoked, expired and used up all look the same.
 		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodHead {
+		// Something looks at the link, such as the chat it was sent in. Most
+		// links work once, and that is for the Mac.
+		w.Header().Set("Content-Type", "application/x-apple-aspen-config")
+		w.Header().Set("Cache-Control", "no-store")
 		return
 	}
 	ca, err := s.mdmCA(cfg)
@@ -78,8 +85,22 @@ func (s *Server) handleMDMEnroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
 		return
 	}
+	tokenID, err := s.store.UseMDMEnrollToken(ctx, hashToken(token))
+	if err != nil {
+		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
+		return
+	}
+	if tokenID == "" {
+		// Somebody else took the last use just now.
+		http.NotFound(w, r)
+		return
+	}
 	profile, id, signed, err := s.mdmIssueEnrollment(ctx, cfg, ca, tokenID, store.MDMIdentity{TokenID: tokenID, BaseURL: base, UserChannel: true})
 	if err != nil {
+		s.logger.Error("apple mdm: making an enrollment profile failed", "token_id", tokenID, "error", err)
+		if err := s.store.ReturnMDMEnrollToken(context.WithoutCancel(ctx), tokenID); err != nil {
+			s.logger.Warn("apple mdm: the failed enrollment used up one use of its link", "token_id", tokenID, "error", err)
+		}
 		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
 		return
 	}

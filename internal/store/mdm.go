@@ -245,6 +245,25 @@ WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < m
 	return id, nil
 }
 
+// MDMEnrollTokenOpen says whether a token can still be used, without using it.
+func (s *Store) MDMEnrollTokenOpen(ctx context.Context, hash string) (bool, error) {
+	var open bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mdm_enroll_tokens
+WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses)`, hash).Scan(&open)
+	if err != nil {
+		return false, fmt.Errorf("look up mdm enroll token: %w", err)
+	}
+	return open, nil
+}
+
+// ReturnMDMEnrollToken gives back a use that led to no profile.
+func (s *Store) ReturnMDMEnrollToken(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE mdm_enroll_tokens SET uses = uses - 1 WHERE id = $1 AND uses > 0`, id); err != nil {
+		return fmt.Errorf("return mdm enroll token: %w", err)
+	}
+	return nil
+}
+
 // --- identities -------------------------------------------------------------
 
 // MDMIdentity is one issued device identity certificate.
