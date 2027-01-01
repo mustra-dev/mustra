@@ -820,6 +820,11 @@ func (s *Server) runApproved(ctx context.Context, req store.ApprovalRequest) {
 			_ = s.store.SetApprovalOutcome(ctx, req.ID, "failed", "the requester no longer exists")
 			return
 		}
+		// Not somebody else who has the name now.
+		if req.RequesterID != "" && requester.ID != req.RequesterID {
+			_ = s.store.SetApprovalOutcome(ctx, req.ID, "failed", "the requester no longer exists")
+			return
+		}
 		// A disabled account's authority lapses, as it does for its API tokens
 		// and its stored work (endpointActionPrincipal): approval does not
 		// revive it.

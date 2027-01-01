@@ -135,6 +135,13 @@ func (s *Server) writeSaveError(w http.ResponseWriter, what string, err error) {
 		})
 		return
 	}
+	if errors.Is(err, store.ErrNameReserved) {
+		writeJSON(w, http.StatusBadRequest, scimError{
+			Schemas: []string{schemaError}, Status: httpStatusText(http.StatusBadRequest),
+			ScimType: "invalidValue", Detail: store.ErrNameReserved.Error(),
+		})
+		return
+	}
 	s.logger.Error(what, "error", err)
 	writeError(w, http.StatusInternalServerError, "internal error")
 }

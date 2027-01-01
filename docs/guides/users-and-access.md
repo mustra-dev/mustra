@@ -37,6 +37,8 @@ The full list, with a description of each, is in the role editor. Permissions su
 3. In the new account's row in the users list, pick a role, for example **user**, and choose **+ role**. Remove a role with the **×** on its chip.
 4. Send the username and password to the person through a channel you trust, and ask them to change the password and set up two-step sign-in.
 
+What a deleted account made stays: schedules that act on endpoints as that account stop, and its dashboards, saved questions and history keep its name. An account made later with the same username, by hand, by SCIM or by a first SSO sign-in, does not get them: they are then shown under the old name with **(deleted)** after it, and the audit log has a `users.name_reused` entry. To have a schedule run again, save it under an active account. A username cannot end in ` (deleted)` or start with `token:` or `trigger:`.
+
 ## Create a role
 
 1. **Administration → Roles**.
