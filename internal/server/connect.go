@@ -714,7 +714,8 @@ func deliverFileAs(cfg store.ExportConfig, body []byte, ext string) error {
 	}
 	// A timestamped name unless the operator asked for a fixed one, so
 	// successive runs don't silently overwrite each other's output.
-	if rel == "." || strings.HasSuffix(rel, "/") || filepath.Ext(rel) == "" {
+	named := rel != "." && !strings.HasSuffix(rel, "/") && filepath.Ext(rel) != ""
+	if !named {
 		rel = filepath.Join(rel, fmt.Sprintf("mustra-%s-%s.%s",
 			cfg.Source, time.Now().UTC().Format("20060102T150405Z"), ext))
 	}
@@ -735,7 +736,96 @@ func deliverFileAs(cfg store.ExportConfig, body []byte, ext string) error {
 			return err
 		}
 	}
+	switch {
+	case !named:
+		return writeNewFile(root, rel, body)
+	case cfg.Cursor != "":
+		// Only what is new since the last run: the file holds the rest.
+		return appendRows(root, rel, cfg.Format, body)
+	}
 	return root.WriteFile(rel, body, 0o640)
+}
+
+// writeNewFile writes a file nobody has written yet. The name is the second it
+// was made in, and every report due at 07:00 is made in the same few.
+func writeNewFile(root *os.Root, rel string, body []byte) error {
+	ext := filepath.Ext(rel)
+	for n := 1; ; n++ {
+		name := rel
+		if n > 1 {
+			name = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(rel, ext), n, ext)
+		}
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+		if errors.Is(err, os.ErrExist) && n < 1000 {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(body)
+		return errors.Join(err, f.Close())
+	}
+}
+
+// appendRows adds the rows of an incremental export to the file the runs
+// before it wrote, so that it stays one document of its format. A file that is
+// gone or empty (somebody collected it) is started again, and one that is not
+// of this format is left alone. An error leaves the file as it was, because
+// the next run sends the same rows again.
+func appendRows(root *os.Root, rel, format string, body []byte) (err error) {
+	f, err := root.OpenFile(rel, os.O_RDWR|os.O_CREATE, 0o640)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := info.Size()
+	if size == 0 || !info.Mode().IsRegular() {
+		_, err = f.Write(body)
+		return err
+	}
+	tail := make([]byte, min(size, 64))
+	if _, err := f.ReadAt(tail, size-int64(len(tail))); err != nil {
+		return err
+	}
+	// What the file has to begin with, and for CSV which columns it has.
+	start := map[string]string{"json": "[", "ndjson": "{", "cef": "CEF:", "syslog": "<"}[format]
+	if format == "csv" {
+		header, rows, _ := bytes.Cut(body, []byte("\n"))
+		start, body = string(header)+"\n", rows
+	}
+	head := make([]byte, min(size, int64(len(start))))
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return err
+	}
+	kept := bytes.TrimRight(tail, " \r\n")
+	if string(head) != start || format == "json" && !bytes.HasSuffix(kept, []byte("]")) {
+		return fmt.Errorf("%s does not hold this export's rows as %s, so nothing was added to it: move it away or choose another file", rel, format)
+	}
+	at, rest := size, []byte(nil)
+	switch {
+	case format == "json":
+		kept = bytes.TrimRight(bytes.TrimSuffix(kept, []byte("]")), " \r\n")
+		at, rest = size-int64(len(tail)-len(kept)), tail[len(kept):]
+		if string(kept) != "[" {
+			body = append([]byte(","), body[1:]...)
+		} else {
+			body = body[1:]
+		}
+	case !bytes.HasSuffix(tail, []byte("\n")):
+		body = append([]byte("\n"), body...)
+	}
+	if _, err = f.WriteAt(body, at); err == nil {
+		err = f.Truncate(at + int64(len(body)))
+	}
+	if err != nil {
+		_, undo := f.WriteAt(rest, at)
+		return errors.Join(err, undo, f.Truncate(size))
+	}
+	return nil
 }
 
 func exportDir() string {
