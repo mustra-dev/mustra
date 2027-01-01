@@ -503,7 +503,10 @@ func (r Rule) matches(d Device) bool {
 		return !present
 	}
 	if !present {
-		return false
+		// An endpoint without an attribute may still have one somebody
+		// forgot to set. Membership is always known: in no group at all, it
+		// is not in this one.
+		return r.Field == GroupsField && negativeOps[r.Op]
 	}
 	if numeric != nil && len(values) == 0 {
 		return numberMatches(*numeric, r)
