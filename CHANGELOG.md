@@ -4,7 +4,7 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## 1.52.0 — Unreleased
+## 1.52.0 — 2027-01-01
 
 Server 1.52.0 and agents 1.42.0. Update the server first; older agents keep working. No new tables or columns.
 
