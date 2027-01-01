@@ -17,6 +17,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 	"howett.net/plist"
 
+	"github.com/mustra-dev/mustra/internal/cmdsecret"
 	"github.com/mustra-dev/mustra/internal/pkgdb"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -56,7 +57,7 @@ func collectProcesses(ctx context.Context) ([]proto.ProcessInfo, error) {
 			// Bounded here rather than at the server: an unbounded command
 			// line is paid for on every collection by every endpoint, and a
 			// Java service's classpath alone can run to kilobytes.
-			info.Cmdline = truncate(redactCmdline(cmd), maxCmdlineChars)
+			info.Cmdline = truncate(cmdsecret.Redact(cmd), maxCmdlineChars)
 		}
 		if cpu, err := p.CPUPercentWithContext(ctx); err == nil {
 			info.CPUPercent = cpu
