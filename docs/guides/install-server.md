@@ -20,11 +20,10 @@ cd mustra/deploy
 
 `init.sh` checks the machine, writes `deploy/.env` with newly generated secrets, creates the certificates agents use to trust the server (with this machine's LAN address in them), builds the images and starts everything. It ends by printing the console address.
 
-If endpoints will reach the server by a different address or name than the one `init.sh` detects, name it:
+If endpoints will reach the server by a different address or name than the one `init.sh` detects, give it with `--ip`. That is what agents connect to. `--public-hostname` is the console's name behind HTTPS (step 3), and doesn't change the agents' address:
 
 ```
-./init.sh --ip 192.0.2.10 --start
-./init.sh --public-hostname mustra.example.com --start
+./init.sh --ip 192.0.2.10 --public-hostname mustra.example.com --start
 ```
 
 ## 2. Create the first administrator
@@ -41,7 +40,7 @@ Open it, choose a username and a password of at least 12 characters, accept the 
 
 The console should be reached over HTTPS: sign-in cookies are marked secure and enrollment tokens travel through it.
 
-- **Your own reverse proxy** (nginx, Caddy, Traefik): forward `https://mustra.example.com` to `http://<server>:8080`, and run `./init.sh --public-hostname mustra.example.com`.
+- **Your own reverse proxy** (nginx, Caddy, Traefik): forward `https://mustra.example.com` to `http://<server>:8080`, run `./init.sh --public-hostname mustra.example.com`, then `docker compose up -d` so the server picks the name up.
 - **Cloudflare Tunnel**: set your tunnel's credentials in `deploy/cloudflared/` and start the stack with `docker compose --profile tunnel up -d`.
 
 To try it without either, run `./init.sh --start` and reach the console over an SSH tunnel: `ssh -L 8080:localhost:8080 <server>`, then open `http://localhost:8080`.
@@ -83,11 +82,10 @@ cd deploy
 
 ## Change the address agents use
 
-In `deploy/`, issue a certificate that names the new address. It keeps the old one in it, so installed agents stay connected:
+In `deploy/`, issue a certificate that names the new address, or name, as well. It keeps every address the current one has, so installed agents stay connected:
 
 ```
-rm nats/certs/server.crt nats/certs/server.key
-./init.sh --ip <address>
+./nats/gen-certs.sh --add <address>
 docker compose up -d --force-recreate nats
 ```
 

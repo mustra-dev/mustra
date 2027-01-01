@@ -1369,7 +1369,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.deployRequest": {
 		Fields: map[string]string{
 			"GroupIDs":        "GroupIDs adds every current member of these computer groups to the targets, alongside AgentIDs; they become explicit targets like any hand-picked endpoint.",
-			"NotifyMessageID": "NotifyMessageID is an end-user notification (eun) shown on each online target as the run starts.",
+			"NotifyMessageID": "NotifyMessageID is an end-user notification (eun) shown on each online target as the run starts, or as its ring of the plan does.",
 			"NotifyOnFinish":  "NotifyOnFinish raises one console notification when the run's last job reaches a final state.",
 			"OverrideWindows": "OverrideWindows dispatches even when the endpoint's maintenance windows are closed. Needs deploy.override_windows; see maintenance_api.go.",
 			"PlanID":          "PlanID rolls the run out ring by ring through this deployment plan instead of all at once; the response then has a rollout_id.",
@@ -4548,10 +4548,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.AppCredential": {
 		Doc: "AppCredential is one tracked secret or certificate.",
 		Fields: map[string]string{
-			"CredType": "client_secret, client_certificate, saml_signing, service_account_key, certificate",
-			"Kind":     "provider kind, or \"manual\"",
-			"Mode":     "remind, download, push",
-			"State":    "idle, rotating, failed",
+			"AlsoRetire": "AlsoRetire are credentials replaced before PreviousExternalID that the provider still has.",
+			"CredType":   "client_secret, client_certificate, saml_signing, service_account_key, certificate",
+			"Kind":       "provider kind, or \"manual\"",
+			"Mode":       "remind, download, push",
+			"State":      "idle, rotating, failed",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ApprovalPolicy": {
@@ -4953,6 +4954,7 @@ var typeDocs = map[string]typeDoc{
 			"CA":        "private, acme, cloudflare_origin, adcs",
 			"RenewDays": "renew this many days before expiry",
 			"State":     "idle, awaiting_approval, renewing, failed",
+			"WaitingBy": "WaitingBy is who asked for the renewal that waits for the endpoint to be online again, \"schedule\" when nobody did.",
 			"WinBind":   "Windows store: \"\", iis, rdp",
 		},
 	},
@@ -5090,6 +5092,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ReportRun": {
 		Doc: "ReportRun is one rendering. HTML is omitted from list responses — a listing of thirty documents is a listing, not thirty documents.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.RetiringCred": {
+		Doc: "RetiringCred is a replaced credential and when to remove it.",
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealFileAction": {
 		Doc: "RevealFileAction is something done, or asked for, to a file a finding named.",

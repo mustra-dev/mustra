@@ -468,7 +468,16 @@ func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
 	}
 	agent := s.agentByID(ctx, mc.AgentID)
 	if agent == nil || !agent.Online {
-		return fail("the endpoint is offline")
+		// Nothing was done, so what allowed this renewal allows it later too.
+		if mc.Approval == "approve" && mc.State != "awaiting_approval" && mc.WaitingBy == "" {
+			return fail("the endpoint is offline")
+		}
+		why := "the endpoint is offline; the certificate is renewed when it is due and the endpoint is back"
+		err := fail(why)
+		if serr := s.store.SetManagedCertWaiting(ctx, mc.ID, by, why); serr != nil {
+			s.logger.Warn("record a renewal that waits for its endpoint", "certificate", mc.ID, "error", serr)
+		}
+		return err
 	}
 	if mc.CA == "tailscale" {
 		return s.renewViaTailscale(work, *mc, by, fail)
@@ -682,7 +691,15 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 				continue
 			}
 		case "failed":
-			if mc.LastAttemptAt != nil && time.Since(*mc.LastAttemptAt) < certRetryAfter {
+			if mc.WaitingBy != "" {
+				if a := s.agentByID(ctx, mc.AgentID); a == nil || !a.Online {
+					continue
+				}
+				if by := mc.WaitingBy; mc.Approval != "approve" || by != "schedule" {
+					go func(id string) { _ = s.renewManagedCert(context.WithoutCancel(ctx), id, by) }(mc.ID)
+					continue
+				}
+			} else if mc.LastAttemptAt != nil && time.Since(*mc.LastAttemptAt) < certRetryAfter {
 				continue
 			}
 		}

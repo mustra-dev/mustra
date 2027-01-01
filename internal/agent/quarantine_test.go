@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -319,5 +320,49 @@ func TestQuarantineRefreshFollowsTheBroker(t *testing.T) {
 	r.a.refreshQuarantine(context.Background())
 	if out := r.reports[len(r.reports)-1]; out.OK || out.Quarantine.Active {
 		t.Errorf("a failed re-apply of removed rules reported %+v / %+v", out, out.Quarantine)
+	}
+}
+
+// The rules are the firewall's: an uninstaller that only removed the agent
+// left the machine cut off with nothing to release it.
+func TestUninstallLiftsAQuarantine(t *testing.T) {
+	dir := t.TempDir()
+	fw := &fakeQuarantine{}
+	lift := func() (bool, error) {
+		return releaseForUninstall(dir, func(pref, _ string) (quarantineBackend, error) {
+			if pref != "fake" {
+				t.Errorf("asked for backend %q", pref)
+			}
+			return fw, nil
+		})
+	}
+	if released, err := lift(); released || err != nil {
+		t.Fatalf("with no agent data: released %v, %v", released, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Error("an identity database was created while uninstalling")
+	}
+	save := func() {
+		t.Helper()
+		st, err := OpenStore(filepath.Join(dir, "mustra-agent.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		if err := st.saveQuarantine(quarantineState{Saved: quarantineSaved{Backend: "fake"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	fw.releaseErr = errors.New("the firewall is busy")
+	if released, err := lift(); released || err == nil {
+		t.Fatalf("a failed release answered %v, %v", released, err)
+	}
+	fw.releaseErr = nil
+	if released, err := lift(); !released || err != nil {
+		t.Fatalf("released %v, %v", released, err)
+	}
+	if released, err := lift(); released || err != nil || fw.log() != "release,release" {
+		t.Fatalf("again: released %v, %v, calls %s", released, err, fw.log())
 	}
 }

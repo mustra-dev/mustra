@@ -105,6 +105,9 @@ func selectRingMembers(ring store.Ring, before int, seed string, target []string
 			pool = append(pool, id)
 		}
 	}
+	// Endpoints leave the target when the rollout has done its work on them,
+	// as a patched one no longer has the vulnerability. They still count.
+	whole := len(pool) + len(assigned)
 	sort.Slice(pool, func(i, j int) bool { return ringRank(seed, pool[i]) < ringRank(seed, pool[j]) })
 	if ring.GroupID != "" {
 		out := []string{}
@@ -115,7 +118,7 @@ func selectRingMembers(ring store.Ring, before int, seed string, target []string
 		}
 		return out
 	}
-	n := len(target)*(before+ring.Percent)/100 - len(target)*before/100
+	n := whole*(before+ring.Percent)/100 - whole*before/100
 	if n < 1 && ring.Percent > 0 {
 		n = 1
 	}

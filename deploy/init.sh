@@ -169,8 +169,7 @@ agent_note() {
 New agents are told to connect to ${url:-the address in Settings}, unless it was changed in the
 console. If your endpoints cannot reach that address:
 
-  rm nats/certs/server.crt nats/certs/server.key   # keep ca.crt and ca.key
-  ./init.sh --ip <address>                         # a certificate that names it
+  ./nats/gen-certs.sh --add <address>   # a certificate that names it as well
   docker compose up -d --force-recreate nats
 
 Then set the address as MUSTRA_AGENT_NATS_URL in .env if the server has never

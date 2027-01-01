@@ -111,24 +111,27 @@ func (a *Agent) installTimeUpdateKey() string {
 	return strings.TrimSpace(string(raw))
 }
 
-// updateKey is the pinned key, or nil when there is none.
+// updateKey is the pinned key, or nil when there is none. The installer's
+// comes first: an administrator ran an install command with a token here, later
+// than the enrolment when the two differ, and that is how an endpoint follows a
+// deployment whose signing key was replaced.
 func (a *Agent) updateKey() ed25519.PublicKey {
-	key := ""
+	keys := []string{a.installTimeUpdateKey()}
 	if a.cred != nil {
-		key = a.cred.UpdateSigningKey
+		keys = append(keys, a.cred.UpdateSigningKey)
 	}
-	if key == "" {
-		key = a.installTimeUpdateKey()
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		pub, err := updatesig.ParsePublicKey(key)
+		if err != nil {
+			a.logger.Warn("pinned update signing key is unusable", "error", err)
+			continue
+		}
+		return pub
 	}
-	if key == "" {
-		return nil
-	}
-	pub, err := updatesig.ParsePublicKey(key)
-	if err != nil {
-		a.logger.Warn("pinned update signing key is unusable", "error", err)
-		return nil
-	}
-	return pub
+	return nil
 }
 
 // errEnrollRefused is a definitive answer: retrying will not help.

@@ -44,7 +44,7 @@ type deployRequest struct {
 	// hand-picked endpoint.
 	GroupIDs []string `json:"group_ids,omitempty"`
 	// NotifyMessageID is an end-user notification (eun) shown on each
-	// online target as the run starts.
+	// online target as the run starts, or as its ring of the plan does.
 	NotifyMessageID string `json:"notify_message_id,omitempty"`
 	// NotifyOnFinish raises one console notification when the run's last
 	// job reaches a final state.
@@ -633,7 +633,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx := context.WithoutCancel(r.Context())
 		ro, e := s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
-			Operation: req.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: req.OverrideWindows},
+			Operation: req.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: req.OverrideWindows, NotifyMessageID: req.NotifyMessageID},
 			*plan, store.RingRollout{SourceName: deploymentLabel(*pkg, req.Operation), CreatedBy: who}, ids, nil, nil)
 		if e != nil {
 			if ce := s.store.CancelHeldDeployJobs(ctx, runID, "The rollout could not be started"); ce != nil {
@@ -644,7 +644,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		}
 		rolloutID = ro.ID
 	}
-	if req.NotifyMessageID != "" {
+	if req.NotifyMessageID != "" && plan == nil {
 		ids := make([]string, 0, len(jobs))
 		for _, j := range jobs {
 			ids = append(ids, j.AgentID)
@@ -746,12 +746,19 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 		return
 	}
 	// A held job only leaves here cancelled: its expiry starts counting
-	// when its ring releases it.
-	if record.CancelRequested && (record.Status == "queued" || record.Status == "held") ||
-		record.Status == "queued" && !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt) {
+	// when its ring releases it. One that was sent without an answer may be
+	// running, so cancelling it is up to the endpoint.
+	if record.CancelRequested && !record.Sent && (record.Status == "queued" || record.Status == "held") {
+		end("cancelled", "Cancelled before dispatch")
+		return
+	}
+	if record.Status == "queued" && !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt) {
 		status, detail := "expired", "Deployment expired before endpoint acceptance"
 		if record.CancelRequested {
-			status, detail = "cancelled", "Cancelled before dispatch"
+			status = "cancelled"
+		}
+		if record.Sent {
+			detail = "It was sent, but the endpoint did not confirm it before it expired. The endpoint may have run it"
 		}
 		end(status, detail)
 		return
@@ -807,6 +814,11 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 	cancel()
 	if e != nil {
 		silent[j.AgentID] = true
+		if command.Cmd == "run_deploy" && !record.Sent && mayHaveArrived(e) {
+			if e := s.store.MarkDeployJobSent(ctx, j.ID); e != nil {
+				s.logger.Warn("record a deployment sent without an answer", "job", j.ID, "error", e)
+			}
+		}
 		return
 	}
 	var reply proto.AgentCommandResult
@@ -814,6 +826,9 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 		return
 	}
 	if status, detail, refused := refusedDeploy(reply, record.CancelRequested); refused {
+		if record.CancelRequested && record.Status == "queued" && reply.Error == proto.UnknownDeployRefusal {
+			detail = "Cancelled before the endpoint received it"
+		}
 		end(status, detail)
 		return
 	}
@@ -873,6 +888,18 @@ func (s *Server) consumeDeployEvent(ctx context.Context, event proto.DeployEvent
 	record, e := s.store.GetDeployJob(ctx, event.JobID)
 	if e != nil {
 		return e
+	}
+	if record == nil {
+		// Deleting a draft takes its tests' jobs with it, not their actions.
+		// The endpoint still finishes such a test.
+		a, e := s.store.GetAgentAction(ctx, event.JobID)
+		if e != nil {
+			return e
+		}
+		if a != nil && a.AgentID == event.AgentID && a.RunID == event.RunID {
+			s.logger.Debug("dropping the result of a deleted draft's test", "job", event.JobID, "agent_id", event.AgentID)
+			return nil
+		}
 	}
 	if record == nil || record.Job.AgentID != event.AgentID || record.Job.RunID != event.RunID {
 		return fmt.Errorf("deployment event does not match a persisted target")

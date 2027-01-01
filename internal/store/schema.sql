@@ -1510,6 +1510,8 @@ END $$;
 
 -- Outcome history must not prevent ordinary endpoint pruning.
 ALTER TABLE deploy_jobs DROP CONSTRAINT IF EXISTS deploy_jobs_agent_id_fkey;
+-- When a job still queued was sent without an answer: the endpoint may have it.
+ALTER TABLE deploy_jobs ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
 
 -- Retirement preserves immutable definitions and files used by historical runs.
 ALTER TABLE deploy_revisions ADD COLUMN IF NOT EXISTS retired boolean NOT NULL DEFAULT false;
@@ -2636,6 +2638,9 @@ CREATE INDEX IF NOT EXISTS idx_managed_certs_agent ON managed_certs (agent_id);
 -- verify_port) or to Remote Desktop ("rdp").
 ALTER TABLE managed_certs ADD COLUMN IF NOT EXISTS win_bind TEXT NOT NULL DEFAULT '';
 ALTER TABLE managed_certs ADD COLUMN IF NOT EXISTS iis_site TEXT NOT NULL DEFAULT '';
+-- Whose renewal found the endpoint offline and runs when it is back: a user
+-- who approved it, or "schedule".
+ALTER TABLE managed_certs ADD COLUMN IF NOT EXISTS waiting_by TEXT NOT NULL DEFAULT '';
 
 -- Every certificate Mustra issued, and what became of it: the inventory of
 -- what it put on endpoints, and the record revocation works from. A
@@ -2716,6 +2721,9 @@ CREATE TABLE IF NOT EXISTS app_credentials (
     created_by           TEXT NOT NULL DEFAULT '',
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Credentials replaced before previous_external_id, when two renewals fall
+-- within one grace period: [{"external_id", "after"}].
+ALTER TABLE app_credentials ADD COLUMN IF NOT EXISTS also_retire JSONB NOT NULL DEFAULT '[]';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_app_credentials_external ON app_credentials (connection_id, app_id, cred_type, external_id) WHERE connection_id <> '';
 
 -- Expiry alerts (Cert Manager → Alerts): which threshold each certificate

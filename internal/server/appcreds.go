@@ -154,6 +154,10 @@ const (
 	appCredRotateLost  = 30 * time.Minute
 )
 
+// appCredPushOffline is the one failure whose end the schedule can see: it
+// renews when the endpoint is back, not twelve hours later.
+const appCredPushOffline = "the endpoint it is pushed to is offline; nothing was changed"
+
 var errAppCredRotating = errors.New("this credential is being renewed already")
 
 // rotateAppCred renews one credential end to end.
@@ -192,7 +196,7 @@ func (s *Server) rotateAppCred(ctx context.Context, id, by string) error {
 	}
 	if c.Mode == "push" && c.PushAgentID != "" {
 		if a := s.agentByID(ctx, c.PushAgentID); a == nil || !a.Online {
-			return fail("the endpoint it is pushed to is offline; nothing was changed")
+			return fail(appCredPushOffline)
 		}
 	}
 	p, _, err := s.credProviderFor(ctx, c.ConnectionID)
@@ -315,6 +319,18 @@ func (s *Server) checkAppCreds(ctx context.Context) {
 				}
 			}
 		}
+		for _, old := range c.AlsoRetire {
+			if now.Before(old.After) {
+				continue
+			}
+			if p, _, err := s.credProviderFor(ctx, c.ConnectionID); err == nil {
+				if err := p.Retire(ctx, c, old.ExternalID); err == nil {
+					_ = s.store.ClearAppCredAlsoRetired(ctx, c.ID, old.ExternalID, "Removed an earlier credential at the provider.")
+				} else {
+					s.logger.Warn("retiring a replaced app credential failed", "id", c.ID, "error", err)
+				}
+			}
+		}
 		if c.State == "rotating" && (c.NotifiedAt == nil || now.Sub(*c.NotifiedAt) > appCredRotateLost) {
 			_ = s.store.SetAppCredState(ctx, c.ID, "failed", "Interrupted: the server restarted during this. "+
 				appCredKinds[c.Kind]+" may have a new credential that nobody has; remove it there.")
@@ -329,7 +345,11 @@ func (s *Server) checkAppCreds(ctx context.Context) {
 		if c.Mode == "remind" || !rotatable(c) {
 			continue
 		}
-		if c.State == "failed" && c.NotifiedAt != nil && now.Sub(*c.NotifiedAt) < 12*time.Hour {
+		if c.State == "failed" && strings.HasSuffix(c.LastDetail, appCredPushOffline) {
+			if a := s.agentByID(ctx, c.PushAgentID); c.Mode == "push" && (a == nil || !a.Online) {
+				continue
+			}
+		} else if c.State == "failed" && c.NotifiedAt != nil && now.Sub(*c.NotifiedAt) < 12*time.Hour {
 			continue
 		}
 		go func(id string) { _ = s.rotateAppCred(context.WithoutCancel(ctx), id, "schedule") }(c.ID)

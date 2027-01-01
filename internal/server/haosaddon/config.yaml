@@ -5,7 +5,7 @@
 # run.sh installs it from the server once after each install or rebuild of
 # the add-on; updates are the agent's own signed, verified builds.
 name: mustra agent
-version: "1.2.0"
+version: "1.2.1"
 slug: mustra_agent
 description: mustra endpoint agent for this Home Assistant OS host
 url: https://github.com/mustra-dev/mustra
