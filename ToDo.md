@@ -81,6 +81,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Report the rules of Wazuh's CIS content that can never pass as written upstream (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Corrections hold them here meanwhile.
 - [ ] Run the Windows Update Enforce policy on a real Windows 11 and Windows 10 client; its commands were checked on Windows Server only.
+- [ ] Bound `/var/log/mustra-agent.log` on macOS, Alpine and FreeBSD, where the service manager writes it and nothing rotates it. Renaming it does not help, since the writer keeps the file open: it has to be copied and emptied, and each of the three checked for writing at the file's end. Windows is done by the agent, and systemd's journal has its own limit.
 
 ## Remote desktop
 
