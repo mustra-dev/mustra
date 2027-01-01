@@ -7,12 +7,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +111,61 @@ func TestModeManagedByFS(t *testing.T) {
 	}
 	if modeManagedByFS(&os.PathError{Op: "chmod", Path: "/x", Err: os.ErrNotExist}) {
 		t.Error("other errors still fail the install")
+	}
+}
+
+// A server with several sites presents the certificate of the name it is asked
+// for. Asked for the certificate's common name, which need not be a host name,
+// it answered with another site's, and a good certificate was taken back.
+func TestInstalledCertificateIsAskedForByItsNames(t *testing.T) {
+	poll := certPresentPoll
+	certPresentPoll = time.Millisecond
+	t.Cleanup(func() { certPresentPoll = poll })
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	made := func(serial int64, cn string, names ...string) tls.Certificate {
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn}, DNSNames: names,
+			NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, _ := x509.ParseCertificate(der)
+		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
+	}
+	other := made(1, "other.example.com", "other.example.com")
+	origin := made(2, "CloudFlare Origin Certificate", "*.example.net", "app.example.net")
+	elsewhere := made(3, "app.example.net", "app.example.net")
+	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if h.ServerName == "app.example.net" {
+			return &origin, nil
+		}
+		return &other, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_ = c.(*tls.Conn).Handshake()
+				_ = c.Close()
+			}()
+		}
+	}()
+	for _, names := range [][]string{{"app.example.net"}, {"192.0.2.1"}, nil} {
+		if !comesToPresent(t.Context(), l.Addr().String(), names, origin.Leaf) {
+			t.Errorf("the certificate for %q is presented, and was not seen", names)
+		}
+	}
+	if comesToPresent(t.Context(), l.Addr().String(), []string{"app.example.net"}, elsewhere.Leaf) {
+		t.Error("another certificate for the name was taken for the new one")
+	}
+	if got := servedNames([]string{"192.0.2.1"}, &x509.Certificate{Subject: pkix.Name{CommonName: "My Company"}}); !slices.Equal(got, []string{""}) {
+		t.Errorf("asks for %q", got)
 	}
 }
