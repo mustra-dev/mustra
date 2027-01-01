@@ -4,6 +4,62 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.61.0 — 2027-01-01
+
+Server 1.61.0 and agents 1.51.0. Update the server first; older agents keep working. No manual step.
+
+What behaves differently afterwards:
+- **A playbook run that reaches no online endpoint is refused,** also through the API (400), and an approval step can no longer be
+  approved after its time has run out.
+- **More than five new devices found at once raise one Discover alert** that sums them up, for example at a new site.
+- **The server stops with an error when the message broker has lost its data,** for the service manager or container runtime
+  to start it again. All endpoints went offline without a word until somebody restarted it.
+- **Windows: new key and secret files are readable by SYSTEM and administrators only** (agent 1.51.0). Give the account of a
+  service that reads one access to it once; later renewals keep that.
+- Lists that are asked for more rows than they can give return their maximum, where they fell back to the small default.
+  `matched=false` and `matched=0` on file, process and recorder events no longer switch the filter on, and the deployment
+  log refuses a `before` time it cannot read (400).
+
+### Fixed
+Under load, restarts and outages:
+- **Results from agents are kept while the database is unavailable.** They were dropped after about ten seconds, and the
+  action stayed "started".
+- **If the server restarts while it sends a patch run, the endpoints it had not reached are listed** as "no response" with the
+  reason. They are not patched by themselves afterwards: patch them again.
+- A software deployment no longer shows as running after its job has ended.
+- A playbook run that was approved or rejected goes on after a short database error. It stayed "awaiting approval" until the
+  server restarted.
+- A failed vulnerability scan is repeated after 15 minutes instead of 6 hours.
+- Deployments and patch jobs are found faster on servers with a long history.
+
+Patching, playbooks and approvals:
+- **Automatic patching no longer uses up its attempts when nothing can be installed,** because of a maintenance window, a missing
+  patch list or another job.
+- Approval requests name the version of the package.
+- An approved triage fix that had nothing to send shows as skipped, with the reason.
+- Writing, archiving or deleting a threat briefing no longer restarts the wait of automatic patching or repeats its
+  notifications. The guide names the permission for writing one, `alerts.triage`.
+
+Compliance, Enforce, file integrity and Discover:
+- **Results that hold a NUL character are stored,** as the output of some Windows tools does. One such check lost the whole
+  compliance scan, and a failing Enforce fix with such output ran again at every pass. It now stops after three failures.
+- Drift is matched across versions of a benchmark that renumber their checks.
+- A "none" check says what it found (agent 1.51.0).
+- The controls and results reports fail with an error when a benchmark cannot be read, instead of leaving it out.
+- **File integrity reports a write to a file that a program held open,** and a watched path such as `C:/inetpub` no longer
+  reports every file as added.
+- Discover keeps the name of a device that has gone.
+
+Windows:
+- **Install commands work on Server 2016,** which did not offer TLS 1.2 by itself.
+- An install that failed can be removed.
+
+Console and exports:
+- The Reports page says when and why a report could not be sent.
+- Dashboards offer every column, also one that only later endpoints have.
+- Limits on names, labels and reasons count characters, so text in non-Latin scripts is no longer refused early.
+- Negative numbers in CSV exports stay numbers, and CEF exports no longer put a backslash before a pipe in a value.
+
 ## 1.60.0 — 2027-01-01
 
 Server 1.60.0 and agents 1.50.0. Update the server first; older agents keep working. No manual step.

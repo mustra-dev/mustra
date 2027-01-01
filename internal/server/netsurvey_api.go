@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
@@ -203,7 +204,7 @@ func buildNetSurvey(req netSurveyRequest, prev *store.NetworkSurvey, prevSecrets
 		return store.NetworkSurvey{}, netSurveySecrets{}, fmt.Errorf(format, a...)
 	}
 	n.Name = strings.TrimSpace(req.Name)
-	if n.Name == "" || len(n.Name) > 80 {
+	if n.Name == "" || utf8.RuneCountInString(n.Name) > 80 {
 		return bad("a survey needs a name of up to 80 characters")
 	}
 	n.Enabled = req.Enabled

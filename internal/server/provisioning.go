@@ -18,6 +18,7 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -323,7 +324,7 @@ func validShareSecret(p string) error {
 // validateImage checks an image for the family it says it is.
 func validateImage(im *store.ProvisioningImage) error {
 	im.Name = strings.TrimSpace(im.Name)
-	if im.Name == "" || len(im.Name) > 120 {
+	if im.Name == "" || utf8.RuneCountInString(im.Name) > 120 {
 		return errors.New("an image needs a name of at most 120 characters")
 	}
 	if !validFamily(im.Family) {
@@ -597,7 +598,7 @@ func enrollCommands(base, token, site string) (unix, windows string) {
 	// empty script, which bash runs successfully, so a retry loop around
 	// it would stop at the first failure and call it done.
 	unix = `f=$(mktemp) && curl -fsSL -H ` + shQuote(auth) + " " + shQuote(base+"/install.sh"+q) + ` -o "$f" && bash "$f"; s=$?; rm -f "$f"; [ "$s" -eq 0 ]`
-	windows = "irm -UseBasicParsing -Headers @{Authorization=" + psQuoteString("Bearer "+token) + "} " +
+	windows = psOfferTLS12 + " irm -UseBasicParsing -Headers @{Authorization=" + psQuoteString("Bearer "+token) + "} " +
 		psQuoteString(base+"/install.ps1"+q) + " | iex"
 	return unix, windows
 }

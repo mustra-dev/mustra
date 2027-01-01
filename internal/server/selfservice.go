@@ -715,7 +715,7 @@ func legacyUpdateCommand(base, agentOS, site string) string {
 		//
 		// Staged to a file rather than piped into iex, matching the update
 		// action package, which is the form proven on real endpoints.
-		return "irm " + psQuoteString(base+"/install.ps1"+query) + " -UseBasicParsing -OutFile $env:TEMP\\mustra-install.ps1; " +
+		return psOfferTLS12 + " irm " + psQuoteString(base+"/install.ps1"+query) + " -UseBasicParsing -OutFile $env:TEMP\\mustra-install.ps1; " +
 			"& $env:TEMP\\mustra-install.ps1"
 	case "linux", "darwin":
 		return "curl -fsSL " + shQuote(base+"/install.sh"+query) + " | bash"

@@ -66,3 +66,6 @@ func behindLink(path string) string {
 	}
 	return path
 }
+
+// closeToOthers has nothing to do where the mode says who may read.
+func closeToOthers(*os.File) error { return nil }

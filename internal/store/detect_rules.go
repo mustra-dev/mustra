@@ -256,9 +256,7 @@ RETURNING (xmax = 0) OR coalesce((SELECT was.acknowledged FROM rule_findings was
 // ListRuleFindings returns findings newest first, open ones before
 // acknowledged ones; ruleID narrows to one rule.
 func (s *Store) ListRuleFindings(ctx context.Context, ruleID string, limit int) ([]RuleFinding, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 500
-	}
+	limit = ListLimit(limit, 500, 1000)
 	rows, err := s.pool.Query(ctx, `
 SELECT f.id, f.rule_id, f.agent_id, coalesce(a.hostname, ''), f.matched_value, f.context, f.detail, f.count,
        f.first_seen, f.last_seen, f.acknowledged, r.name, r.kind, r.severity
@@ -430,9 +428,7 @@ func (s *Store) CountYaraScans(ctx context.Context) (n int, err error) {
 
 // ListYaraScans returns the most recent scans.
 func (s *Store) ListYaraScans(ctx context.Context, limit int) ([]YaraScan, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
+	limit = ListLimit(limit, 100, 500)
 	return s.listYaraScans(ctx, "", limit)
 }
 

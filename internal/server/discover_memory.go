@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -33,12 +34,16 @@ const (
 	// answered.
 	discoverNameRetry    = time.Hour
 	discoverNamesPerPass = 60
+	// discoverAddressMoved is how much later another device must be seen at an
+	// address for it to have moved: two sites can use the same one at a time.
+	discoverAddressMoved = time.Hour
 	// discoverNewFor is how long a device counts as new.
 	discoverNewFor = 24 * time.Hour
-	// surveyAlertsMax is how many new devices one survey report announces
-	// one by one. More than that (a protocol was added, a network was
-	// rebuilt) is one alert that sums them up.
-	surveyAlertsMax = 5
+	// discoverAlertsMax is how many new devices one pass or one survey report
+	// announces one by one. More than that (the first endpoint at a new site,
+	// a protocol was added, a network was rebuilt) is one alert that sums
+	// them up.
+	discoverAlertsMax = 5
 )
 
 func (s *Server) discoverLoop(ctx context.Context) {
@@ -89,7 +94,26 @@ func (s *Server) discoverPass(ctx context.Context) {
 	s.alertNewDevices(ctx, created, managed)
 }
 
-// alertNewDevices notifies once per device that appeared for the first
+// newDevice is a device to announce; short is what names it among many.
+type newDevice struct{ what, short, body string }
+
+// notifyNewDevices announces them one by one, or many of them in one alert.
+func (s *Server) notifyNewDevices(ctx context.Context, news []newDevice, foundBy string) {
+	if len(news) > discoverAlertsMax {
+		var names []string
+		for _, n := range news {
+			names = append(names, n.short)
+		}
+		s.notify(ctx, "warning", "Discover", fmt.Sprintf("%d new devices on the network", len(news)),
+			foundBy+safeTruncate(strings.Join(capList(names, 10), ", "), 400), "/discover")
+		return
+	}
+	for _, n := range news {
+		s.notify(ctx, "warning", "Discover", "New device on the network: "+n.what, n.body, "/discover")
+	}
+}
+
+// alertNewDevices notifies of the devices that appeared for the first
 // time, skipping devices Mustra manages and randomized (private) MACs,
 // which phones rotate and which would otherwise alert every few days.
 func (s *Server) alertNewDevices(ctx context.Context, macs []string, managed map[string]bool) {
@@ -103,6 +127,7 @@ func (s *Server) alertNewDevices(ctx context.Context, macs []string, managed map
 		isNew[m] = true
 	}
 	var done []string
+	var news []newDevice
 	for _, d := range devices {
 		if !isNew[d.MAC] {
 			continue
@@ -112,11 +137,15 @@ func (s *Server) alertNewDevices(ctx context.Context, macs []string, managed map
 			continue
 		}
 		what := firstNonEmpty(d.Name, d.Vendor, "unknown device")
-		s.notify(ctx, "warning", "Discover", "New device on the network: "+what,
-			strings.Join(nonEmpty(d.IP, d.MAC, d.Vendor, "seen by "+strings.Join(d.SeenBy, ", ")), " · "), "/discover")
+		short := what
+		if d.IP != "" {
+			short += " (" + d.IP + ")"
+		}
+		news = append(news, newDevice{what, short, strings.Join(nonEmpty(d.IP, d.MAC, d.Vendor, "seen by "+strings.Join(d.SeenBy, ", ")), " · ")})
 		s.audit(ctx, auditEvent{Action: "discover.new_device", Actor: "system", Target: firstNonEmpty(d.Name, d.IP), Severity: "notice",
 			Detail: map[string]any{"mac": d.MAC, "ip": d.IP, "vendor": d.Vendor, "seen_by": d.SeenBy}})
 	}
+	s.notifyNewDevices(ctx, news, "")
 	_ = s.store.SetNetworkDeviceAlerted(ctx, done)
 }
 
@@ -143,8 +172,7 @@ func (s *Server) alertNewSurveyDevices(ctx context.Context) {
 		s.logger.Warn("could not tell managed endpoints from new survey devices", "error", err)
 	}
 	managed, hostnames := managedAddresses(agents)
-	type found struct{ what, body string }
-	var news []found
+	var news []newDevice
 	devices := mergeSurveyDevices(nil, devs, hostnames, managed)
 	s.markOwnCards(ctx, devices)
 	for _, h := range devices {
@@ -152,22 +180,11 @@ func (s *Server) alertNewSurveyDevices(ctx context.Context) {
 			continue
 		}
 		what := firstNonEmpty(h.Survey.Name, strings.TrimSpace(h.Vendor+" "+h.Survey.Model), h.DeviceType, "unknown device")
-		news = append(news, found{what, strings.Join(nonEmpty(h.IP, h.MAC, h.Vendor, "found by a network survey from "+h.Survey.SurveyedBy), " · ")})
+		news = append(news, newDevice{what, what, strings.Join(nonEmpty(h.IP, h.MAC, h.Vendor, "found by a network survey from "+h.Survey.SurveyedBy), " · ")})
 		s.audit(ctx, auditEvent{Action: "discover.new_device", Actor: "system", Target: firstNonEmpty(h.Survey.Name, h.IP, h.MAC), Severity: "notice",
 			Detail: map[string]any{"mac": h.MAC, "ip": h.IP, "vendor": h.Vendor, "survey_id": h.Survey.SurveyID, "seen_by": h.SeenBy}})
 	}
-	if len(news) > surveyAlertsMax {
-		var names []string
-		for _, n := range news {
-			names = append(names, n.what)
-		}
-		s.notify(ctx, "warning", "Discover", fmt.Sprintf("%d new devices on the network", len(news)),
-			"Found by a network survey: "+safeTruncate(strings.Join(capList(names, 10), ", "), 400), "/discover")
-		return
-	}
-	for _, n := range news {
-		s.notify(ctx, "warning", "Discover", "New device on the network: "+n.what, n.body, "/discover")
-	}
+	s.notifyNewDevices(ctx, news, "Found by a network survey: ")
 }
 
 func nonEmpty(v ...string) []string {
@@ -198,8 +215,19 @@ func (s *Server) lookupDeviceNames(ctx context.Context) {
 	}
 	settings, _ := s.store.GetAllSettings(ctx)
 	resolvers := discoverResolvers(settings[settingDiscoverDNS])
+	// DNS names whoever holds an address now. A device that has gone, or was
+	// given another, would take that one's name or lose its own.
+	holder := map[string]time.Time{}
+	for _, d := range devices {
+		if d.LastSeen.After(holder[d.IP]) {
+			holder[d.IP] = d.LastSeen
+		}
+	}
 	n := 0
 	for _, d := range devices {
+		if time.Since(d.LastSeen) > discoverNameRefresh || holder[d.IP].Sub(d.LastSeen) > discoverAddressMoved {
+			continue
+		}
 		if d.IP == "" || (d.NameAt != nil && time.Since(*d.NameAt) < discoverNameRefresh) {
 			continue
 		}
@@ -291,7 +319,7 @@ func (s *Server) handleUpdateNetworkDevice(w http.ResponseWriter, r *http.Reques
 	}
 	if body.Label != nil {
 		v := strings.TrimSpace(*body.Label)
-		if len(v) > 120 {
+		if utf8.RuneCountInString(v) > 120 {
 			http.Error(w, "the label is too long", http.StatusBadRequest)
 			return
 		}

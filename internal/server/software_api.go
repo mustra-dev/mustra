@@ -1100,6 +1100,15 @@ func matchGroups(list []store.ComputerGroup, devices []groups.Device) map[string
 
 // ---- deployment ----
 
+// versionedName is a package's name with the version that would run, for
+// whoever is asked to approve it.
+func versionedName(name string, rev *proto.DeployRevision) string {
+	if rev == nil || rev.Label == "" {
+		return name
+	}
+	return name + " (version " + rev.Label + ")"
+}
+
 // deploymentLabel names a run the way someone would say it out loud. An
 // action package is already a verb -- "Reboot Computer" -- so prefixing it
 // with the operation produced "Install Reboot Computer", which reads as

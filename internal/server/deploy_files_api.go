@@ -276,7 +276,16 @@ func (s *Server) handleDeployLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	before, _ := time.Parse(time.RFC3339Nano, r.URL.Query().Get("before"))
+	var before time.Time
+	if v := r.URL.Query().Get("before"); v != "" {
+		var err error
+		if before, err = time.Parse(time.RFC3339Nano, v); err != nil {
+			// Taken as absent it answers with the newest lines again, and
+			// whoever pages back never comes to an end.
+			http.Error(w, "before must be a time such as 2026-01-31T00:00:00Z; write the + of an offset as %2B", http.StatusBadRequest)
+			return
+		}
+	}
 	result, e := deploylog.Read(r.Context(), dir, deploylog.ReadOptions{JobID: record.Job.ID, Search: r.URL.Query().Get("search"), Before: before})
 	if e != nil {
 		http.Error(w, e.Error(), 500)

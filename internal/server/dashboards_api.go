@@ -409,24 +409,7 @@ func (s *Server) handleDashboardColumns(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	seen := map[string]bool{}
-	var cols []string
-	for i, row := range rows {
-		if i > 200 {
-			break
-		}
-		for k := range row {
-			if !seen[k] {
-				seen[k] = true
-				cols = append(cols, k)
-			}
-		}
-	}
-	if cols == nil {
-		cols = []string{}
-	}
-	sortStrings(cols)
-	writeJSONResponse(w, dashboardColumnsResponse{Columns: cols, Rows: len(rows)})
+	writeJSONResponse(w, dashboardColumnsResponse{Columns: nonNil(columnsOf(rows)), Rows: len(rows)})
 }
 
 // --- alerts ---------------------------------------------------------------

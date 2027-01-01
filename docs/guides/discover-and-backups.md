@@ -14,7 +14,7 @@ Every endpoint reports the devices it sees on its local network (its ARP neighbo
 1. Open **Discover**. Devices without an agent are the ones to look at: printers and phones are expected, an unknown laptop is not.
 2. Choose **Label** on a device to name it, so it stops looking unknown.
 3. Choose **Ignore** on a device you do not want counted or alerted about.
-4. Keep **alert on new devices** ticked to get a notification when a device appears for the first time.
+4. Keep **alert on new devices** ticked to get a notification when a device appears for the first time. More than five at once, such as the network of a new site, raise one notification that names some of them.
 
 To install the agent on Linux and macOS devices found here, use **Client Management → Network Scan & Push**. See [Install agents](install-agents.md).
 

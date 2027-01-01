@@ -181,7 +181,11 @@ func writeLike(path string, data []byte, mode fs.FileMode, old fs.FileInfo) erro
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name()) // it can hold a private key
+		return err
+	}
+	return nil
 }
 
 // fillFile writes and closes a new file and gives it its mode and owner.
@@ -190,6 +194,8 @@ func fillFile(f *os.File, data []byte, mode fs.FileMode, like fs.FileInfo) error
 	var err error
 	if like != nil {
 		err = accessLike(f, like)
+	} else if mode&0o077 == 0 {
+		err = closeToOthers(f)
 	}
 	if err == nil {
 		_, err = f.Write(data)

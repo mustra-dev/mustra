@@ -490,7 +490,7 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 	}
 	if !decided {
 		release()
-		http.Error(w, "that run has already been decided", http.StatusConflict)
+		http.Error(w, "that run has already been decided, or nobody decided it in time", http.StatusConflict)
 		return
 	}
 	s.audit(r.Context(), auditEvent{
@@ -509,26 +509,32 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 //
 // Everything it needs comes from the database — the run's frozen steps, the
 // endpoints that were waiting, where they stopped — because the decision
-// may arrive tomorrow, after a restart, with no goroutine left to wake.
+// may arrive tomorrow, after a restart, with no goroutine left to wake. The
+// decision is made by now and nobody can make it again, so a database that is
+// away for a moment is waited for.
 func (s *Server) resumePlaybookRun(ctx context.Context, runID string, step int) {
-	pause, err := s.store.GetPlaybookPauseAt(ctx, runID, step)
-	if err != nil || pause == nil {
-		s.logger.Warn("cannot resume: the approval could not be read", "run_id", runID, "error", err)
+	var pause *store.PlaybookPause
+	var run *store.PlaybookRun
+	var agents []store.AgentRecord
+	if !s.untilStored(ctx, runID, "read a decided run", func() (err error) {
+		if pause, err = s.store.GetPlaybookPauseAt(ctx, runID, step); err != nil {
+			return err
+		}
+		if run, err = s.store.GetPlaybookRun(ctx, runID); err != nil {
+			return err
+		}
+		agents, err = s.store.ListAgents(ctx, s.staleAfter())
+		return err
+	}) {
 		return
 	}
-	run, err := s.store.GetPlaybookRun(ctx, runID)
-	if err != nil || run == nil {
+	if pause == nil || run == nil {
 		s.logger.Warn("cannot resume a run that is gone", "run_id", runID)
 		return
 	}
 	var steps []playbookStep
 	if err := json.Unmarshal(run.Steps, &steps); err != nil {
 		s.logger.Warn("cannot resume: the run's steps are unreadable", "run_id", runID, "error", err)
-		return
-	}
-	agents, err := s.store.ListAgents(ctx, s.staleAfter())
-	if err != nil {
-		s.logger.Warn("cannot resume: could not read the fleet", "run_id", runID, "error", err)
 		return
 	}
 	byID := map[string]store.AgentRecord{}
@@ -548,7 +554,12 @@ func (s *Server) resumePlaybookRun(ctx context.Context, runID string, step int) 
 		if status == "succeeded" && !known {
 			status, detail = "failed", "this endpoint was no longer in inventory when the approval came through"
 		}
-		_ = s.store.FinishPlaybookStep(ctx, runID, id, step, status, detail)
+		// Left at "waiting", the endpoint would hold the run open for good.
+		if !s.untilStored(ctx, runID, "record a decision", func() error {
+			return s.store.FinishPlaybookStep(ctx, runID, id, step, status, detail)
+		}) {
+			break
+		}
 		if status == "succeeded" {
 			targets = append(targets, target)
 			continue
@@ -577,7 +588,7 @@ func (s *Server) playbookPauseExpiryLoop(ctx context.Context) {
 		}
 		for _, p := range expired {
 			s.logger.Info("playbook approval expired", "run_id", p.RunID)
-			s.resumePlaybookRun(ctx, p.RunID, p.StepIndex)
+			go s.resumePlaybookRun(ctx, p.RunID, p.StepIndex)
 		}
 	}
 }

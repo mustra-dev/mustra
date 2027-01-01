@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/anomaly"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -444,7 +445,7 @@ func (s *Server) handleAckAnomalies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Note = strings.TrimSpace(req.Note)
-	if len(req.IDs) == 0 || len(req.IDs) > 5000 || len(req.Note) > 1000 {
+	if len(req.IDs) == 0 || len(req.IDs) > 5000 || utf8.RuneCountInString(req.Note) > 1000 {
 		http.Error(w, "ids must name 1 to 5000 anomalies and note be at most 1000 characters", http.StatusBadRequest)
 		return
 	}
@@ -570,7 +571,7 @@ func (s *Server) handleCreateAnomalySuppression(w http.ResponseWriter, r *http.R
 		http.Error(w, "unknown metric", http.StatusBadRequest)
 		return
 	}
-	if req.Reason == "" || len(req.Reason) > 500 || req.Days < 0 || req.Days > 365 {
+	if req.Reason == "" || utf8.RuneCountInString(req.Reason) > 500 || req.Days < 0 || req.Days > 365 {
 		http.Error(w, "a reason (up to 500 characters) is required, and days is 0 to 365", http.StatusBadRequest)
 		return
 	}

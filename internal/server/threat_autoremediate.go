@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -216,6 +218,42 @@ func (s *Server) autoPatchThreats(ctx context.Context, cfg threatAutoRemediation
 			byID[a.AgentID] = a
 		}
 	}
+	// An attempt is used up only where something can be installed. One patch
+	// job runs at a time, and this one would be refused.
+	busy, err := s.store.OpenPatchJobs(ctx)
+	if err != nil {
+		s.logger.Warn("automatic remediation not started: the open patch jobs could not be read", "error", err)
+		return
+	}
+	for id := range busy {
+		delete(byID, id)
+	}
+	affected := map[string]bool{}
+	for _, on := range vulnerable {
+		for id := range on {
+			if _, ok := byID[id]; !ok || affected[id] {
+				continue
+			}
+			affected[id] = true
+			// A held job expires after patchWaitLimit, so one for a window
+			// that opens later than that would never be sent.
+			if v := s.windowCheck(ctx, id, "patch", now); !v.Allowed && (v.NextOpen.IsZero() || v.NextOpen.After(now.Add(patchWaitLimit-time.Hour))) {
+				delete(byID, id)
+			}
+		}
+	}
+	plans, err := s.planPatches(ctx, slices.Collect(maps.Keys(affected)))
+	if err != nil {
+		s.logger.Warn("automatic remediation not started: the patch lists could not be read", "error", err)
+		return
+	}
+	// heldBack: the patch lists hold back every pending update for the
+	// packages, perhaps only until it is old enough.
+	heldBack := func(id string, packages []string) bool {
+		plan := plans[id]
+		return len(onlyPatches(plan.Allowed, packages)) == 0 &&
+			len(onlyPatches(slices.Collect(maps.Keys(plan.Blocked)), packages)) > 0
+	}
 	only := map[string][]string{}
 	var keys, ids []string
 	titles := map[string]string{}
@@ -232,6 +270,8 @@ func (s *Server) autoPatchThreats(ctx context.Context, cfg threatAutoRemediation
 			case now.Sub(x.FirstSeen) < time.Duration(cfg.AfterDays)*24*time.Hour:
 				continue
 			case x.LastAttempt != nil && now.Sub(*x.LastAttempt) < autoPatchRetryAfter:
+				continue
+			case heldBack(id, e.Packages):
 				continue
 			}
 			for _, p := range e.Packages {

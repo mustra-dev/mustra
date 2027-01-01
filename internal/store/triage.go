@@ -189,9 +189,7 @@ type TriageFilter struct {
 // items come first, so that resolved ones, which only ever add up, never
 // push one out of the list; then the most recently changed.
 func (s *Store) ListTriageItems(ctx context.Context, f TriageFilter) ([]TriageItem, int, error) {
-	if f.Limit <= 0 || f.Limit > 1000 {
-		f.Limit = 500
-	}
+	f.Limit = ListLimit(f.Limit, 500, 1000)
 	const where = `
 WHERE ($1 = '' OR t.status = $1) AND ($2 = '' OR t.source = $2) AND ($3 = '' OR t.assignee = $3)
   AND ($4 = '' OR t.agent_id = $4) AND (NOT $5 OR t.status <> 'resolved')`
@@ -426,7 +424,7 @@ const triageFixSelect = `SELECT f.id, f.item_id, f.kind, f.ref_id, f.name, f.req
 		WHEN 'patches' THEN (SELECT a.status FROM agent_actions a WHERE a.run_id = f.run_id AND a.agent_id = f.agent_id AND f.run_id <> ''
 		                     ORDER BY a.started_at DESC LIMIT 1)
 		WHEN 'enforce' THEN (CASE WHEN f.state IN ('succeeded','failed') THEN f.state END)
-	END, CASE WHEN f.approval_id <> '' THEN (SELECT 'approval_' || ar.state FROM approval_requests ar WHERE ar.id = f.approval_id) END, '')
+	END, CASE WHEN f.approval_id <> '' AND f.state <> 'skipped' THEN (SELECT 'approval_' || ar.state FROM approval_requests ar WHERE ar.id = f.approval_id) END, '')
 FROM triage_fixes f`
 
 func scanTriageFix(row pgx.Row) (TriageFix, error) {

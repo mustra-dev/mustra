@@ -62,9 +62,7 @@ func queueRecorderEvents(batch *pgx.Batch, events []RecorderEvent) {
 // ListRecorderEvents returns the newest events of one kind (or all), with
 // a free-text search over the summary, process and user.
 func (s *Store) ListRecorderEvents(ctx context.Context, kind, agentID, search string, matchedOnly bool, limit int) ([]RecorderEvent, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 200
-	}
+	limit = ListLimit(limit, 200, 1000)
 	rows, err := s.pool.Query(ctx, `
 SELECT e.id, e.agent_id, coalesce(a.hostname,''), e.kind, e.at, e.count, e.pid, e.process, e.username, e.op,
        e.summary, e.fields, e.source, e.matched_signal, coalesce(sg.name, dr.name, '')
@@ -272,9 +270,7 @@ func recordSignalFinding(ctx context.Context, q queryer, f SignalFinding) (bool,
 }
 
 func (s *Store) ListSignalFindings(ctx context.Context, limit int) ([]SignalFinding, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 300
-	}
+	limit = ListLimit(limit, 300, 1000)
 	rows, err := s.pool.Query(ctx, `
 SELECT f.id, f.signal_id, coalesce(sg.name,''), coalesce(sg.severity,''), f.agent_id, coalesce(a.hostname,''),
        f.kind, f.summary, f.count, f.first_seen, f.last_seen, f.acknowledged

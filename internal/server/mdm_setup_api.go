@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/mdm"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -274,7 +275,7 @@ func (s *Server) handleSaveMDMSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Organization != nil {
 		org := strings.TrimSpace(*req.Organization)
-		if len(org) > 120 || strings.ContainsAny(org, "<>\x00") {
+		if utf8.RuneCountInString(org) > 120 || strings.ContainsAny(org, "<>\x00") {
 			http.Error(w, "the organization name is limited to 120 characters, without < or >", http.StatusBadRequest)
 			return
 		}
@@ -693,7 +694,7 @@ func (s *Server) handleCreateMDMEnrollToken(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	req.Label = strings.TrimSpace(req.Label)
-	if len(req.Label) > 120 {
+	if utf8.RuneCountInString(req.Label) > 120 {
 		http.Error(w, "the label is limited to 120 characters", http.StatusBadRequest)
 		return
 	}

@@ -2603,7 +2603,9 @@ confirms as vulnerable: only the vulnerable packages, within maintenance
 windows and patch lists, optionally a set number of days after the
 endpoint is first found vulnerable, and with or without a restart when the
 updates need one. Each exposure gets at most three attempts a day apart,
-and the third notifies that it is the last. Runs appear under Patch →
+and the third notifies that it is the last. An endpoint uses up no attempt
+while it has another patch job open, while its maintenance window does not
+open within a day, or while the patch lists hold the update back. Runs appear under Patch →
 Deployments, started by "auto-remediation". As with patch schedules,
 approval policies do not hold these runs: turning the rule on is the
 decision. **Past-due alerts** (on by

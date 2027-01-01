@@ -95,7 +95,7 @@ Endpoints need the current agent for any of this. Older agents list drivers and 
 
 ## Read the results
 
-Each patch run reports per endpoint which updates installed, which failed, and whether a restart is pending. An endpoint that was offline when the run started reports **no response**, which is different from **failed**.
+Each patch run reports per endpoint which updates installed, which failed, and whether a restart is pending. An endpoint that was offline when the run started reports **no response**, which is different from **failed**. If the server is restarted while it is still sending a run, the endpoints it had not reached also read **no response**, with that as the reason; patch them again.
 
 A patch run also checks that the endpoint still works afterwards, not only that the updates are there:
 

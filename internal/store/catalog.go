@@ -334,6 +334,18 @@ WHERE status = 'pending' AND finished_at IS NULL AND kind LIKE 'software\_%'
 	return tag.RowsAffected(), nil
 }
 
+// CloseLostPatchQueue closes the patch jobs whose turn had not come when the
+// server stopped. They read "no_response", which is how a ring counts the
+// endpoints it did not get to.
+func (s *Store) CloseLostPatchQueue(ctx context.Context, detail string) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = 'no_response', detail = $1, finished_at = now()
+WHERE status = 'pending' AND finished_at IS NULL AND kind = 'patch_apply'`, detail)
+	if err != nil {
+		return 0, fmt.Errorf("close lost patch queue: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // StartAgentActionOnce records an action unless its ID is already there, and
 // reports whether it did. A caller that derives the ID from what it is about
 // to do gets a guard that outlives the process: the row says it was done.
@@ -372,13 +384,14 @@ WHERE run_id = $1 AND kind LIKE 'software\_%'`, runID)
 // never close another's action. Pass "" only from server-internal callers
 // that are not acting on an agent-reported id.
 func (s *Store) FinishAgentAction(ctx context.Context, agentID, id, status, detail string) error {
-	const q = `UPDATE agent_actions SET status = $2, detail = $3, finished_at = now()
-WHERE id = $1 AND ($4 = '' OR agent_id = $4)`
-	if _, err := s.pool.Exec(ctx, q, id, status, storableText(detail), agentID); err != nil {
+	if _, err := s.pool.Exec(ctx, finishAgentAction, id, status, storableText(detail), agentID); err != nil {
 		return fmt.Errorf("finish agent action: %w", err)
 	}
 	return nil
 }
+
+const finishAgentAction = `UPDATE agent_actions SET status = $2, detail = $3, finished_at = now()
+WHERE id = $1 AND ($4 = '' OR agent_id = $4)`
 
 // VerifyPendingRestart closes an action left at "pending restart" with the
 // agent's check after the restart, adding that check to its transcript.

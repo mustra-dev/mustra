@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nats-io/nats.go/jetstream"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
@@ -25,18 +28,66 @@ import (
 // connection. That is not hypothetical; one agent publishing facts with no
 // IP addresses produced 178,000 log lines in ninety seconds. Dropping the
 // message loses one update; leaving it spinning loses the whole pipeline.
+//
+// It counts only failures that can be the message's own: see databaseAway.
 const maxRedeliveries = 5
+
+// redeliverAfter is the pause before a failed message is delivered again, and
+// redeliverAwayAfter the one once the database has been away for some tries.
+const (
+	redeliverAfter     = 2 * time.Second
+	redeliverAwayAfter = 10 * time.Second
+)
+
+// databaseAway reports whether err says that Postgres could not be asked,
+// rather than what it thinks of the message: it is restarting, out of
+// connections or disk, or the connection broke. Five tries are over in ten
+// seconds, less than a restart can take, and a result dropped then is never
+// sent again. The stream's own retention bounds how long a message waits.
+func databaseAway(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return true // the server is stopping; the next one records it
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false // stuck on a statement, which may be this message's doing
+	}
+	var connect *pgconn.ConnectError
+	if errors.As(err, &connect) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch {
+		case strings.HasPrefix(pgErr.Code, "08"), // connection exception
+			strings.HasPrefix(pgErr.Code, "53"),  // insufficient resources
+			strings.HasPrefix(pgErr.Code, "57P"), // shutting down, starting up
+			strings.HasPrefix(pgErr.Code, "58"),  // system error
+			pgErr.Code == "25006":                // read-only, as a standby is
+			return true
+		}
+		return false
+	}
+	// Not net.Error: a bare errno, as of a file that cannot be written, is one.
+	var netErr *net.OpError
+	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || pgconn.SafeToRetry(err)
+}
 
 // retryOrTerm redelivers a failed message with backoff, and gives up on it
 // once it is clear the failure is permanent rather than transient.
 func (s *Server) retryOrTerm(msg jetstream.Msg, kind string, cause error) {
-	if meta, err := msg.Metadata(); err == nil && meta.NumDelivered >= maxRedeliveries {
+	meta, err := msg.Metadata()
+	spent := err == nil && meta.NumDelivered >= maxRedeliveries
+	if spent && databaseAway(cause) {
+		msg.NakWithDelay(redeliverAwayAfter)
+		return
+	}
+	if spent {
 		s.logger.Error("dropping message after repeated failures",
 			"kind", kind, "deliveries", meta.NumDelivered, "error", cause)
 		msg.Term()
 		return
 	}
-	msg.NakWithDelay(2 * time.Second)
+	msg.NakWithDelay(redeliverAfter)
 }
 
 // consumeFacts records each agent's self-description. Durable for the same

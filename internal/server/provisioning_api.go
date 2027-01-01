@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -510,7 +511,7 @@ func (s *Server) handleSaveProvisioningMachine(w http.ResponseWriter, r *http.Re
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	if len(req.Name) > 120 {
+	if utf8.RuneCountInString(req.Name) > 120 {
 		http.Error(w, "the name is too long", http.StatusBadRequest)
 		return
 	}

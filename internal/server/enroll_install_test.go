@@ -176,8 +176,9 @@ func TestInstallPs1Hardening(t *testing.T) {
 	if strings.Contains(script, `SetEnvironmentVariable("MUSTRA_NATS_PASSWORD", $`) {
 		t.Error("install.ps1 still writes the password to a Machine environment variable")
 	}
-	install := script[:strings.Index(script, "$UninstallScript =")]
-	if strings.Contains(install, "sc.exe delete mustra-agent") {
+	before, uninstaller, _ := strings.Cut(script, "Set-Content -Path $UninstallScript")
+	_, after, _ := strings.Cut(uninstaller, "\n'@\n")
+	if after == "" || strings.Contains(before+after, "sc.exe delete mustra-agent") {
 		t.Error("install.ps1 deletes and recreates the service")
 	}
 	for _, want := range []string{"sc.exe failureflag mustra-agent 1", "Set-AgentAcl $DataDir $false",

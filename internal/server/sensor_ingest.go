@@ -329,9 +329,11 @@ func (p *ingestPool) finish(line *ingestLine, it *ingestItem, err error) {
 		return // still held; release hands it back
 	default:
 		now := time.Now()
-		refused := refusedForContent(err)
-		if it.tries < maxRedeliveries && !(refused && now.Before(line.noRetryUntil)) {
-			it.tries++
+		refused, away := refusedForContent(err), databaseAway(err)
+		if away || it.tries < maxRedeliveries && !(refused && now.Before(line.noRetryUntil)) {
+			if !away {
+				it.tries++
+			}
 			line.insert(it)
 			line.parked = true
 			time.AfterFunc(p.delay, func() {

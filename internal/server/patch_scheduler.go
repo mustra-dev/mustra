@@ -189,7 +189,7 @@ func (r patchRestart) clean() (patchRestart, error) {
 // run's record would say it had one endpoint fewer than it asked for, and it
 // could never add up to finished.
 func (s *Server) recordPatchRefusal(ctx context.Context, action store.AgentAction, why string) {
-	if err := s.store.StartAgentAction(ctx, action); err != nil {
+	if _, err := s.store.StartAgentActionOnce(ctx, action); err != nil { // it may be queued
 		s.logger.Warn("record refused patch action failed", "agent_id", action.AgentID, "error", err)
 		return
 	}
@@ -227,9 +227,23 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 		s.logger.Warn("list open patch jobs", "error", err)
 	}
 
-	for _, a := range agents {
+	// Recorded before the first is sent, which can take minutes for all: a
+	// server that stops midway would leave no trace of those it did not get
+	// to, and the run would read as if it had reached everybody.
+	queue := make([]store.AgentAction, len(agents))
+	for i, a := range agents {
+		queue[i] = store.AgentAction{
+			ID: idgen.New("act-"), RunID: runID, AgentID: a.AgentID, Kind: "patch_apply",
+			Summary: "Apply pending patches (bulk deployment)", RequestedBy: requestedBy,
+		}
+	}
+	if err := s.store.QueueAgentActions(ctx, queue); err != nil {
+		s.logger.Warn("queue patch jobs", "run_id", runID, "error", err)
+	}
+
+	for i, a := range agents {
 		wg.Add(1)
-		go func(a store.AgentRecord) {
+		go func(a store.AgentRecord, action store.AgentAction) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -238,11 +252,7 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 			// job that touched it, not just the fleet-level run. It is
 			// opened *before* dispatch because its ID has to travel with
 			// the command for the agent to report against it.
-			actionID := idgen.New("act-")
-			action := store.AgentAction{
-				ID: actionID, RunID: runID, AgentID: a.AgentID, Kind: "patch_apply",
-				Summary: "Apply pending patches (bulk deployment)", RequestedBy: requestedBy,
-			}
+			actionID := action.ID
 			var pkgs []string
 			if only != nil {
 				pkgs = only[a.AgentID]
@@ -290,12 +300,7 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 			// Refused before any hold, so an outdated agent hears "no"
 			// now rather than when its window opens hours later.
 			if why := restart.unsupportedReason(a); why != "" {
-				if err := s.store.StartAgentAction(ctx, action); err == nil {
-					_ = s.store.FinishAgentAction(ctx, a.AgentID, actionID, "failed", why)
-				}
-				mu.Lock()
-				failed[a.AgentID] = why
-				mu.Unlock()
+				refuse(why)
 				return
 			}
 			if !overrideWindows {
@@ -354,7 +359,7 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 				failed[a.AgentID] = reason
 			}
 			mu.Unlock()
-		}(a)
+		}(a, queue[i])
 	}
 	wg.Wait()
 	// Every endpoint may have been refused, leaving no result to come back.

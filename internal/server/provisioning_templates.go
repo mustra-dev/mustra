@@ -92,13 +92,19 @@ const windowsFirstLogonMax = 1024
 // script travels as base64, so nothing in it is parsed by cmd or by the
 // answer file's XML; -EncodedCommand would need UTF-16, twice the length.
 func (d answerData) WindowsFirstLogon() (string, error) {
-	script := "$ErrorActionPreference='Stop'\n" +
-		"try { Invoke-RestMethod -UseBasicParsing -Method Post -Body 'status=installed' -Uri " + psQuoteString(d.StatusURL) + " | Out-Null } catch {}\n" +
-		"for ($i = 0; $i -lt 30; $i++) {\n" +
-		"  try { " + d.EnrollWindows + "; break } catch { Start-Sleep -Seconds 20 }\n" +
-		"}\n"
-	cmd := `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` +
-		base64.StdEncoding.EncodeToString([]byte(script)) + `')))"`
+	command := func(enroll string) string {
+		script := "$ErrorActionPreference='Stop'\n" +
+			"try{$null=irm -UseBasicParsing -Method Post -Body 'status=installed' -Uri " + psQuoteString(d.StatusURL) + "}catch{}\n" +
+			"foreach($i in 1..30){try{" + enroll + ";break}catch{sleep 20}}\n"
+		return `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` +
+			base64.StdEncoding.EncodeToString([]byte(script)) + `')))"`
+	}
+	cmd := command(d.EnrollWindows)
+	if len(cmd) > windowsFirstLogonMax {
+		// Only Windows Server 2016 needs that part; long addresses that fitted
+		// without it go on working everywhere else.
+		cmd = command(strings.Replace(d.EnrollWindows, psOfferTLS12+" ", "", 1))
+	}
 	if len(cmd) > windowsFirstLogonMax {
 		return "", fmt.Errorf("the first sign-in command is %d characters and Windows takes %d: shorten the console's public URL, the boot URL or the site name", len(cmd), windowsFirstLogonMax)
 	}
