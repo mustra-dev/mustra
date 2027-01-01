@@ -38,6 +38,8 @@ const (
 type triageCommand struct {
 	Name string
 	Args []string
+	// Else is run where the program of Args is not installed.
+	Else []string
 	File string
 	// Newest marks output that ends with the newest entry: over the limit,
 	// its last part is kept and not its first.
@@ -115,7 +117,39 @@ func triageFor(goos string, days int) triageSpec {
 				{Name: "system extensions", Args: []string{"systemextensionsctl", "list"}},
 			},
 		}
-	default: // linux and the BSDs
+	case "freebsd": // OPNsense and TrueNAS CORE as well
+		return triageSpec{
+			Files: []string{
+				"/etc/passwd", "/etc/group", "/usr/local/etc/sudoers", "/usr/local/etc/sudoers.d/*", "/etc/hosts", "/etc/resolv.conf",
+				"/etc/rc.conf", "/etc/rc.conf.local", "/etc/rc.conf.d/*", "/usr/local/etc/rc.conf.d/*", "/etc/rc.local",
+				"/usr/local/etc/rc.d/*", "/usr/local/etc/rc.syshook.d/*/*", "/boot/loader.conf", "/boot/loader.conf.local",
+				"/etc/sysctl.conf", "/etc/ttys", "/etc/pf.conf", "/etc/devd/*", "/usr/local/etc/devd/*",
+				"/etc/ssh/sshd_config", "/usr/local/etc/ssh/sshd_config", "/root/.ssh/authorized_keys", "/home/*/.ssh/authorized_keys",
+				"/etc/crontab", "/etc/cron.d/*", "/usr/local/etc/cron.d/*", "/var/cron/tabs/*", "/var/at/jobs/*",
+				"/etc/periodic.conf", "/etc/periodic.conf.local", "/usr/local/etc/periodic/*/*",
+				"/etc/profile", "/etc/csh.cshrc", "/etc/csh.login", "/root/.cshrc", "/root/.login", "/root/.profile", "/root/.shrc",
+				"/home/*/.cshrc", "/home/*/.login", "/home/*/.profile", "/home/*/.shrc", "/home/*/.bashrc",
+				"/root/.history", "/root/.sh_history", "/root/.bash_history", "/root/.zsh_history",
+				"/home/*/.history", "/home/*/.sh_history", "/home/*/.bash_history", "/home/*/.zsh_history",
+				"/var/log/auth.log", "/var/log/auth.log.0*", "/var/log/messages", "/var/log/messages.0*", "/var/log/security",
+				"/var/log/cron", "/var/log/userlog", "/var/log/utx.log", "/var/log/utx.lastlogin", "/var/log/dmesg.today",
+				// OPNsense keeps a folder for each log.
+				"/var/log/audit/*.log", "/var/log/system/*.log",
+			},
+			Commands: []triageCommand{
+				{Name: "enabled services", Args: []string{"service", "-e"}},
+				{Name: "network connections", Args: []string{"sockstat", "-46"}},
+				{Name: "connection states", Args: []string{"netstat", "-an"}},
+				{Name: "logins", Args: []string{"last"}},
+				{Name: "kernel modules", Args: []string{"kldstat"}},
+				{Name: "mounts", Args: []string{"mount"}},
+				{Name: "jails", Args: []string{"jls"}},
+				{Name: "packages", Args: []string{"pkg", "info"}},
+				{Name: "pf rules", Args: []string{"pfctl", "-s", "rules"}},
+				{Name: "ipfw", Args: []string{"ipfw", "list"}},
+			},
+		}
+	default:
 		return triageSpec{
 			Files: []string{
 				"/etc/passwd", "/etc/group", "/etc/sudoers", "/etc/sudoers.d/*", "/etc/hosts", "/etc/resolv.conf",
@@ -123,6 +157,7 @@ func triageFor(goos string, days int) triageSpec {
 				"/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*", "/root/.ssh/authorized_keys", "/home/*/.ssh/authorized_keys",
 				"/etc/crontab", "/etc/cron.d/*", "/etc/cron.hourly/*", "/etc/cron.daily/*", "/etc/cron.weekly/*", "/etc/cron.monthly/*",
 				"/var/spool/cron/*", "/var/spool/cron/crontabs/*", "/etc/anacrontab",
+				"/etc/periodic/*/*", "/etc/local.d/*", "/etc/inittab", // Alpine
 				"/etc/systemd/system/*.service", "/etc/systemd/system/*.timer", "/etc/systemd/system/*/*.service",
 				"/usr/lib/systemd/system/*.service", "/home/*/.config/systemd/user/*",
 				"/etc/init.d/*", "/etc/xdg/autostart/*", "/home/*/.config/autostart/*",
@@ -137,11 +172,12 @@ func triageFor(goos string, days int) triageSpec {
 				{Name: "journal (last " + hours + "h)", Args: []string{"journalctl", "--no-pager", "-o", "short-iso", "--since", "-" + hours + "h"}, Newest: true},
 				{Name: "systemd units", Args: []string{"systemctl", "list-units", "--all", "--no-pager", "--plain"}},
 				{Name: "systemd timers", Args: []string{"systemctl", "list-timers", "--all", "--no-pager"}},
-				{Name: "network connections", Args: []string{"ss", "-tunap"}},
+				{Name: "openrc services", Args: []string{"rc-status", "--all"}},
+				{Name: "network connections", Args: []string{"ss", "-tunap"}, Else: []string{"netstat", "-tunap"}},
 				{Name: "logins", Args: []string{"last", "-F", "-w"}},
 				{Name: "failed logins", Args: []string{"lastb", "-F", "-w"}},
 				{Name: "kernel modules", Args: []string{"lsmod"}},
-				{Name: "mounts", Args: []string{"findmnt", "-l"}},
+				{Name: "mounts", Args: []string{"findmnt", "-l"}, Else: []string{"mount"}},
 				{Name: "firewall", Args: []string{"nft", "list", "ruleset"}},
 				{Name: "iptables", Args: []string{"iptables-save"}},
 			},
@@ -250,6 +286,9 @@ func (b *tailBuffer) Bytes() []byte {
 // not every machine has every tool, and that is not a failed triage.
 func runTriageCommand(ctx context.Context, z *evidenceZip, work string, i int, c triageCommand) {
 	name := "commands/" + strings.NewReplacer(" ", "_", "/", "_", "(", "", ")", "").Replace(c.Name) + ".txt"
+	if _, err := exec.LookPath(c.Args[0]); err != nil && len(c.Else) > 0 {
+		c.Args = c.Else
+	}
 	if _, err := exec.LookPath(c.Args[0]); err != nil {
 		z.skip(c.Name, "not available on this endpoint")
 		return

@@ -92,10 +92,11 @@ FROM endpoint_quarantine q LEFT JOIN agents a ON a.agent_id = q.agent_id WHERE q
 
 // ListEndpointQuarantines returns every endpoint whose quarantine is not
 // simply released: isolated, changing, or in a failed state someone should
-// see. Most recently changed first.
+// see. One that was removed from the inventory is left out until it
+// registers again. Most recently changed first.
 func (s *Store) ListEndpointQuarantines(ctx context.Context) ([]EndpointQuarantine, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+quarantineCols+`
-FROM endpoint_quarantine q LEFT JOIN agents a ON a.agent_id = q.agent_id
+FROM endpoint_quarantine q JOIN agents a ON a.agent_id = q.agent_id
 WHERE q.state <> 'released' ORDER BY q.updated_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list endpoint quarantines: %w", err)
@@ -110,6 +111,17 @@ WHERE q.state <> 'released' ORDER BY q.updated_at DESC`)
 		out = append(out, *q)
 	}
 	return out, rows.Err()
+}
+
+// forgetQuarantines drops the quarantine of endpoints that no longer exist,
+// except where the machine may still be isolated: its agent can register
+// again, and someone then has to be able to release it.
+func (s *Store) forgetQuarantines(ctx context.Context) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM endpoint_quarantine q
+WHERE q.state IN ('released', 'failed', 'unsupported') AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.agent_id = q.agent_id)`); err != nil {
+		return fmt.Errorf("forget the quarantine of removed endpoints: %w", err)
+	}
+	return nil
 }
 
 // BeginEndpointQuarantine moves an endpoint into quarantining or releasing

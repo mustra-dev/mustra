@@ -422,7 +422,7 @@ func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage
 		return failed(err)
 	}
 	intel := s.intelForRows(ctx, rows)
-	risk, err := s.riskSummary(ctx, rows, intel, riskViewGrouped)
+	risk, err := s.riskSummary(ctx, rows, intel, riskViewGrouped, only)
 	if err != nil {
 		return failed(err)
 	}
@@ -518,9 +518,12 @@ func (s *Server) mcpGetHardening(ctx context.Context, raw json.RawMessage) (any,
 	if e := s.mcpGet(ctx, "/api/compliance/scores", q, &scores); e != nil {
 		return s.mcpRouteFailure("get_hardening", e)
 	}
-	var results complianceResultsResponse
-	if e := s.mcpGet(ctx, "/api/compliance/results", nil, &results); e != nil {
-		return s.mcpRouteFailure("get_hardening", e)
+	// Counted and listed here rather than read from /api/compliance/results,
+	// which answers with every result of the fleet: 60 MB for 3,000 endpoints.
+	// Whoever may read the scores may read those.
+	tallies, covered, err := s.complianceTallies(ctx, only)
+	if err != nil {
+		return s.mcpRouteFailure("get_hardening", &mcpRouteError{http.StatusInternalServerError, err.Error()})
 	}
 	out := mcpHardening{FleetScore: scores.FleetScore, Scored: scores.Scored, Scores: []endpointScore{},
 		States: map[string]int{}, Failing: []store.ComplianceResult{}}
@@ -551,23 +554,29 @@ func (s *Server) mcpGetHardening(ctx context.Context, raw json.RawMessage) (any,
 		}
 		out.Scores = append(out.Scores, e)
 	}
-	for _, r := range results.Results {
-		if only != "" && r.AgentID != only {
-			continue
-		}
-		out.States[r.State]++
-		// "unknown" is reported beside failures, never as a pass.
-		if r.State == "pass" {
-			continue
-		}
-		out.Total++
-		if len(out.Failing) < args.Limit {
-			r.Detail = clip(r.Detail, 300)
-			out.Failing = append(out.Failing, r)
-		} else {
-			out.Truncated = true
+	for _, c := range tallies {
+		for state, n := range map[string]int{"pass": c.pass, "fail": c.fail, "unknown": c.unknown, stateExcepted: c.excepted} {
+			if n > 0 {
+				out.States[state] += n
+			}
 		}
 	}
+	// "unknown" is reported beside failures, never as a pass. A check under an
+	// exception is neither.
+	out.Total = out.States["fail"] + out.States["unknown"]
+	// What is excepted on some endpoints is among what is read, and left out here.
+	results, err := s.store.ComplianceResultsToAct(ctx, only, covered.everywhere, args.Limit+covered.somewhereCount)
+	if err != nil {
+		return s.mcpRouteFailure("get_hardening", &mcpRouteError{http.StatusInternalServerError, err.Error()})
+	}
+	covered.set.apply(results)
+	for _, r := range results {
+		if r.State != stateExcepted && len(out.Failing) < args.Limit {
+			r.Detail = clip(r.Detail, 300)
+			out.Failing = append(out.Failing, r)
+		}
+	}
+	out.Truncated = out.Truncated || out.Total > len(out.Failing)
 	return mcpToolResult(out)
 }
 

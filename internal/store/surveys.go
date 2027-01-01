@@ -178,6 +178,14 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`
 WHERE id = $1 AND agent_id = $2 AND kind = 'survey'`, actionID, r.AgentID); err != nil {
 		return fmt.Errorf("record survey response: %w", err)
 	}
+	// An endpoint that did not confirm the survey in time was not counted as
+	// asked, and it was. Dated by the asking: the time of the answer would
+	// say whose an anonymous one is.
+	if _, err := tx.Exec(ctx, `INSERT INTO survey_sends (survey_id, agent_id, run_id, sent_at)
+SELECT $1, agent_id, run_id, started_at FROM agent_actions WHERE id = $2 AND agent_id = $3 AND kind = 'survey'
+ON CONFLICT DO NOTHING`, r.SurveyID, actionID, r.AgentID); err != nil {
+		return fmt.Errorf("record survey response: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("record survey response: %w", err)
 	}

@@ -29,7 +29,7 @@ func TestCEFAuditLineKeepsValuesInTheirFields(t *testing.T) {
 	if strings.Contains(line, "\n") {
 		t.Error("the event is split over two lines")
 	}
-	if line := syslogLine("cef", auditEvent{Action: "a", Outcome: "ok"}, ""); !strings.HasSuffix(line, "outcome=ok") {
+	if line := syslogLine("cef", auditEvent{Action: "a", Outcome: "ok"}, ""); !strings.Contains(line, "outcome=ok rt=") || strings.Contains(line, "msg=") {
 		t.Errorf("without detail: %q", line)
 	}
 }
@@ -82,7 +82,7 @@ func TestExpiredExceptionRescoresToday(t *testing.T) {
 	}
 	score := func() float64 {
 		t.Helper()
-		all, err := f.st.ComplianceScoreHistory(f.ctx, 1)
+		all, err := f.st.ComplianceScoreHistory(f.ctx, 1, "")
 		if err != nil {
 			t.Fatal(err)
 		}

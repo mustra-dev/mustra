@@ -1194,7 +1194,13 @@ func writeJSONResponse(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	if e, ok := v.(interface{ encodedJSON() []byte }); ok {
 		if body := e.encodedJSON(); body != nil {
-			_, _ = w.Write(body)
+			_, _ = w.Write(compressed(w, body))
+			return
+		}
+	}
+	if _, ok := w.(*gzipReply); ok {
+		if body, err := json.Marshal(v); err == nil {
+			_, _ = w.Write(compressed(w, append(body, '\n')))
 			return
 		}
 	}
@@ -1228,7 +1234,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(payload)
+	w.Write(compressed(w, payload))
 }
 
 // handleAgentsStream is the SSE feed backing the console's live endpoint

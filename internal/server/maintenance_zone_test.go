@@ -98,3 +98,42 @@ func TestWindowCheckIgnoresWindowsNotInEffect(t *testing.T) {
 		t.Errorf("reason %q, want %q", v.Reason, want)
 	}
 }
+
+// Saved through the API without a start date, "every 2 weeks" had nothing to
+// count from and opened every week.
+func TestWindowIntervalWithoutAStartDateCountsFromItsCreation(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for name, c := range map[string]struct {
+		w      store.MaintenanceWindow
+		open   []string
+		closed []string
+	}{
+		// Created on a Wednesday; its first Saturday is the 7th.
+		"weekly": {store.MaintenanceWindow{Recurrence: "weekly", Interval: 2, Weekdays: []int{6}, CreatedAt: at("2026-03-04T12:00:00Z")},
+			[]string{"2026-03-07T02:30:00Z", "2026-03-21T02:30:00Z"}, []string{"2026-03-14T02:30:00Z", "2026-03-28T02:30:00Z"}},
+		"daily": {store.MaintenanceWindow{Recurrence: "daily", Interval: 3, CreatedAt: at("2026-03-04T12:00:00Z")},
+			[]string{"2026-03-07T02:30:00Z"}, []string{"2026-03-05T02:30:00Z", "2026-03-06T02:30:00Z"}},
+		"monthly": {store.MaintenanceWindow{Recurrence: "monthly", Interval: 3, MonthDay: 10, CreatedAt: at("2026-03-04T12:00:00Z")},
+			[]string{"2026-03-10T02:30:00Z", "2026-06-10T02:30:00Z"}, []string{"2026-04-10T02:30:00Z"}},
+		"every week": {store.MaintenanceWindow{Recurrence: "weekly", Interval: 1, Weekdays: []int{6}, CreatedAt: at("2026-03-04T12:00:00Z")},
+			[]string{"2026-03-07T02:30:00Z", "2026-03-14T02:30:00Z"}, nil},
+		// The day it was created is the one in the window's own zone.
+		"zone": {store.MaintenanceWindow{Recurrence: "daily", Interval: 2, Timezone: "Asia/Tokyo", CreatedAt: at("2026-03-04T20:00:00Z")},
+			[]string{"2026-03-06T17:30:00Z"}, []string{"2026-03-05T17:30:00Z"}},
+	} {
+		c.w.StartTime, c.w.DurationMinutes, c.w.ObserveDST = "02:00", 60, true
+		for want, times := range map[bool][]string{true: c.open, false: c.closed} {
+			for _, s := range times {
+				if got := engineWindow(c.w).OpenIn(at(s), windowLocation(c.w, store.AgentZone{})); got != want {
+					t.Errorf("%s at %s: open %v, want %v", name, s, got, want)
+				}
+			}
+		}
+	}
+}

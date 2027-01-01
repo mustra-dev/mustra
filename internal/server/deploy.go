@@ -1109,6 +1109,16 @@ RCEOF
   fi
   rm -f "$INSTALL_DIR/mustra-agent.previous"
   echo "mustra-agent installed and started via OpenRC."
+  # The agent registers its recovery job (internal/agent/recovery.go) ten
+  # minutes after it starts, and only its own log would say that nothing
+  # here runs it.
+  if ! pgrep crond >/dev/null 2>&1 && ! pgrep cron >/dev/null 2>&1; then
+    echo "No cron daemon is running, so nothing will bring the agent back if an update stops it for good." >&2
+    echo "To have that, as root: rc-update add crond default && rc-service crond start" >&2
+  elif readlink -f "$(command -v crond)" 2>/dev/null | grep -q '/busybox[^/]*$' &&
+       ! grep -v '^[[:space:]]*#' /etc/crontabs/root 2>/dev/null | grep -q /etc/periodic/15min; then
+    echo "root's crontab does not run /etc/periodic/15min, so nothing will bring the agent back if an update stops it for good." >&2
+  fi
 elif [ "$goos" = "linux" ]; then
   cat > /etc/systemd/system/mustra-agent.service <<UNIT
 [Unit]
@@ -1456,7 +1466,7 @@ elif command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/mustra-age
   systemctl disable --now mustra-agent-recover.timer 2>/dev/null || true
   rm -f /etc/systemd/system/mustra-agent-recover.timer /etc/systemd/system/mustra-agent-recover.service
 fi
-rm -f /etc/cron.d/mustra-agent-recover
+rm -f /etc/cron.d/mustra-agent-recover /etc/periodic/15min/mustra-agent-recover
 
 if [ "$(uname -s)" = "Darwin" ]; then
   launchctl unload /Library/LaunchDaemons/com.mustra.agent.plist 2>/dev/null || true

@@ -219,7 +219,7 @@ func (s *Store) PurgeRetiredAgents(ctx context.Context, purgeAfter time.Duration
 	if err != nil {
 		return 0, fmt.Errorf("purge retired agents: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return tag.RowsAffected(), s.forgetQuarantines(ctx)
 }
 
 // RetiredAgentCount is how many endpoints are being kept but not managed.

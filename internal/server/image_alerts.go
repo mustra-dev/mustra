@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/store"
@@ -145,7 +146,7 @@ func (s *Server) announceNewImageVulnerabilities(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	agents, err := s.fleetAgents(ctx)
 	if err != nil {
 		return err
 	}
@@ -153,6 +154,8 @@ func (s *Server) announceNewImageVulnerabilities(ctx context.Context) error {
 	for _, a := range agents {
 		hosts[a.AgentID] = a.Hostname
 	}
+	// An endpoint that left the fleet has no news in its images either.
+	images = slices.DeleteFunc(images, func(im store.ContainerImage) bool { _, ok := hosts[im.AgentID]; return !ok })
 	rows := make([]store.AgentVulnRow, 0, len(open))
 	for _, v := range open {
 		rows = append(rows, store.AgentVulnRow{VulnID: v.VulnID, CVEIDs: v.CVEIDs})

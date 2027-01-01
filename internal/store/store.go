@@ -506,7 +506,7 @@ func (s *Store) DeleteAgent(ctx context.Context, agentID string) error {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM reveal_matches WHERE agent_id = $1`, agentID); err != nil {
 		return fmt.Errorf("delete the agent's Reveal findings: %w", err)
 	}
-	return nil
+	return s.forgetQuarantines(ctx)
 }
 
 // Deleting an endpoint because it went quiet was how this used to work.

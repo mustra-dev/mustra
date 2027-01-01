@@ -89,6 +89,70 @@ ORDER BY c.state COLLATE "C", c.severity COLLATE "C", c.check_id COLLATE "C",
 	return out, rows.Err()
 }
 
+// ComplianceTitle is a check's title in one policy. Exceptions go by title.
+type ComplianceTitle struct{ PolicyID, Title string }
+
+// ComplianceTitles lists the titles that have results, for one endpoint or,
+// without an agentID, for all.
+func (s *Store) ComplianceTitles(ctx context.Context, agentID string) ([]ComplianceTitle, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT policy_id, title FROM compliance_results WHERE $1 = '' OR agent_id = $1`, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("compliance titles: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ComplianceTitle])
+}
+
+// ComplianceCount is how many of an endpoint's results under one policy say
+// the same. Title is only set for those asked for by title.
+type ComplianceCount struct {
+	AgentID, PolicyID, Title, Severity, State string
+	Count                                     int
+	CheckedAt                                 time.Time
+}
+
+// CountComplianceResults counts results, a fraction of the rows that
+// ListComplianceResults reads. Those with one of the titles are counted by
+// title, as what an exception covers depends on it.
+func (s *Store) CountComplianceResults(ctx context.Context, agentID string, byTitle []ComplianceTitle) ([]ComplianceCount, error) {
+	policies, titles := splitTitles(byTitle)
+	rows, err := s.pool.Query(ctx, `
+SELECT c.agent_id, c.policy_id, coalesce(t.title, ''), c.severity, c.state, count(*), max(c.checked_at)
+FROM compliance_results c
+LEFT JOIN (SELECT DISTINCT * FROM unnest($2::text[], $3::text[]) AS u(policy_id, title)) t ON t.policy_id = c.policy_id AND t.title = c.title
+WHERE $1 = '' OR c.agent_id = $1
+GROUP BY 1, 2, 3, 4, 5`, agentID, policies, titles)
+	if err != nil {
+		return nil, fmt.Errorf("count compliance results: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ComplianceCount])
+}
+
+// ComplianceResultsToAct are the first results that do not pass, in the order
+// of ListComplianceResults, without those of the titles left out.
+func (s *Store) ComplianceResultsToAct(ctx context.Context, agentID string, leaveOut []ComplianceTitle, limit int) ([]ComplianceResult, error) {
+	policies, titles := splitTitles(leaveOut)
+	rows, err := s.pool.Query(ctx, `
+SELECT c.agent_id, coalesce(a.hostname,''), c.policy_id, c.check_id, c.title,
+       c.severity, c.state, c.detail, c.checked_at
+FROM compliance_results c LEFT JOIN agents a ON a.agent_id = c.agent_id
+WHERE c.state <> 'pass' AND ($1 = '' OR c.agent_id = $1)
+  AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS u(policy_id, title) WHERE u.policy_id = c.policy_id AND u.title = c.title)
+ORDER BY c.state COLLATE "C", c.severity COLLATE "C", c.check_id COLLATE "C",
+         c.agent_id COLLATE "C", c.policy_id COLLATE "C"
+LIMIT $4`, agentID, policies, titles, limit)
+	if err != nil {
+		return nil, fmt.Errorf("compliance results to act on: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ComplianceResult])
+}
+
+func splitTitles(list []ComplianceTitle) (policies, titles []string) {
+	for _, t := range list {
+		policies, titles = append(policies, t.PolicyID), append(titles, t.Title)
+	}
+	return policies, titles
+}
+
 // CompliancePolicy is a named set of checks. Imported policies keep their
 // source so it is always clear where a check came from.
 type CompliancePolicy struct {
@@ -213,9 +277,10 @@ func (s *Store) RecordComplianceScore(ctx context.Context, c ComplianceScore) er
 }
 
 // ComplianceScoreHistory returns the last days of scores, oldest first.
-func (s *Store) ComplianceScoreHistory(ctx context.Context, days int) ([]ComplianceScore, error) {
+// With an agentID, only that endpoint's.
+func (s *Store) ComplianceScoreHistory(ctx context.Context, days int, agentID string) ([]ComplianceScore, error) {
 	rows, err := s.pool.Query(ctx, `SELECT agent_id, policy_id, day, score, pass, fail, unknown FROM compliance_scores
-		WHERE day > current_date - $1::int ORDER BY day`, days)
+		WHERE day > current_date - $1::int AND ($2 = '' OR agent_id = $2) ORDER BY day`, days, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("compliance score history: %w", err)
 	}

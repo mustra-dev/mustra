@@ -46,8 +46,10 @@ const (
 // about — authentication, authorization, scheduled execution, and service
 // definitions. Anything an attacker touches to keep access, and anything
 // an operator touches by mistake at 2am.
-func integrityPaths() []string {
-	switch runtime.GOOS {
+func integrityPaths() []string { return integrityPathsOn(runtime.GOOS) }
+
+func integrityPathsOn(goos string) []string {
+	switch goos {
 	case "windows":
 		return []string{
 			`C:\Windows\System32\drivers\etc`,
@@ -58,6 +60,11 @@ func integrityPaths() []string {
 			"/etc/sudoers", "/etc/sudoers.d", "/etc/hosts", "/etc/ssh",
 			"/Library/LaunchDaemons", "/Library/LaunchAgents",
 		}
+	case "freebsd":
+		return append([]string{
+			"/etc/passwd", "/etc/group", "/etc/ssh", "/etc/hosts", "/etc/resolv.conf",
+			"/etc/crontab", "/etc/cron.d", "/etc/pam.d", "/root/.ssh",
+		}, proto.FreeBSDIntegrityPaths...)
 	default:
 		return []string{
 			"/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow",

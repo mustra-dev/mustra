@@ -4008,7 +4008,9 @@ ALTER TABLE provisioning_installs ADD COLUMN IF NOT EXISTS carried JSONB;
 --          | failed (not isolated: refused, rolled back, no answer)
 --          | release_failed (still isolated) | unsupported
 CREATE TABLE IF NOT EXISTS endpoint_quarantine (
-    agent_id       TEXT PRIMARY KEY REFERENCES agents(agent_id) ON DELETE CASCADE,
+    -- No foreign key: removing an endpoint does not release it, and an agent
+    -- that registers again is still isolated.
+    agent_id       TEXT PRIMARY KEY,
     state          TEXT NOT NULL DEFAULT 'released',
     reason         TEXT NOT NULL DEFAULT '',
     requested_by   TEXT NOT NULL DEFAULT '',
@@ -4023,6 +4025,7 @@ CREATE TABLE IF NOT EXISTS endpoint_quarantine (
     quarantined_at TIMESTAMPTZ,
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE endpoint_quarantine DROP CONSTRAINT IF EXISTS endpoint_quarantine_agent_id_fkey;
 CREATE INDEX IF NOT EXISTS idx_endpoint_quarantine_state ON endpoint_quarantine (state);
 -- Wake-on-LAN. A wake request names its targets; each target records how
 -- it was (or could not be) woken: the relays chosen on its subnet, and

@@ -161,13 +161,19 @@ ON CONFLICT (agent_id, product_key) DO UPDATE SET
 // its licences, all the same.
 const presenceKeptOffline = 30 * 24 * time.Hour
 
+// goneAgent is GoneAgents as a condition on a row of agents; its parameter is
+// presenceKeptOffline.
+func goneAgent(param int) string {
+	return fmt.Sprintf(`(NOT managed AND NOT coalesce(retired_reason = 'offline' AND retired_at > now() - $%d::interval, false))`, param)
+}
+
 // GoneAgents are the endpoints that no longer count as part of the fleet:
 // retired by hand, or quiet for longer than presenceKeptOffline. What they
 // last reported is kept, and is not something to act on.
 func (s *Store) GoneAgents(ctx context.Context) (map[string]bool, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT agent_id FROM agents
-WHERE NOT managed AND NOT coalesce(retired_reason = 'offline' AND retired_at > now() - $1::interval, false)`, presenceKeptOffline)
+WHERE `+goneAgent(1), presenceKeptOffline)
 	if err != nil {
 		return nil, fmt.Errorf("list gone agents: %w", err)
 	}

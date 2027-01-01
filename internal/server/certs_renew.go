@@ -443,14 +443,28 @@ func (s *Server) agentCertCommand(ctx context.Context, agentID, cmd string, job 
 	return s.askAgent(ctx, agentID, proto.AgentCommand{Cmd: cmd, Cert: &job}, timeout)
 }
 
+var errCertRenewing = errors.New("this certificate is being renewed already; its state under Renewals shows how far it is")
+
+// certRenewalLost is how long ago the last sign of a renewal has to be for it
+// to have been cut off: since this server started, no renewal of the one
+// before goes on.
+func (s *Server) certRenewalLost() time.Duration {
+	return min(certRenewLost, time.Since(s.startedAt))
+}
+
+// claimManagedCert takes a certificate for a renewal or an upload, and
+// returns it as it was before.
+func (s *Server) claimManagedCert(ctx context.Context, id, detail string, since *store.ManagedCert) (*store.ManagedCert, error) {
+	mc, err := s.store.ClaimManagedCert(ctx, id, detail, s.certRenewalLost(), since)
+	if err == nil && mc == nil {
+		err = errCertRenewing
+	}
+	return mc, err
+}
+
 // renewManagedCert runs one renewal end to end and records the outcome.
 func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
-	// Closing the page does not stop it: the endpoint may already be
-	// installing, and what came of it has to be recorded. work is for the
-	// steps that wait on others, ctx for recording.
-	ctx = context.WithoutCancel(ctx)
-	work, cancel := context.WithTimeout(ctx, certRenewLimit)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx) // see renewClaimedCert
 	mc, err := s.store.GetManagedCert(ctx, id)
 	if err != nil || mc == nil {
 		return errors.New("no such managed certificate")
@@ -458,6 +472,36 @@ func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
 	if mc.CA == "upload" {
 		return errors.New("Mustra cannot renew a certificate it did not issue: upload its replacement with Upload new version (certs_upload.go)")
 	}
+	if mc, err = s.claimManagedCert(ctx, id, certRenewQueued, nil); err != nil {
+		return err
+	}
+	return s.renewClaimedCert(ctx, mc, by)
+}
+
+// renewSeenCert renews a certificate the hourly check found due, unless
+// somebody renewed it since.
+func (s *Server) renewSeenCert(ctx context.Context, seen store.ManagedCert, by string) {
+	mc, err := s.claimManagedCert(ctx, seen.ID, certRenewQueued, &seen)
+	if err != nil {
+		if !errors.Is(err, errCertRenewing) {
+			s.logger.Warn("a due certificate was not renewed; the next check tries again", "certificate", seen.ID, "error", err)
+		}
+		return
+	}
+	_ = s.renewClaimedCert(ctx, mc, by)
+}
+
+const certRenewQueued = "Queued: issuing and installing"
+
+// renewClaimedCert is renewManagedCert for a certificate that was claimed; mc
+// is what it was before.
+func (s *Server) renewClaimedCert(ctx context.Context, mc *store.ManagedCert, by string) error {
+	// Closing the page does not stop it: the endpoint may already be
+	// installing, and what came of it has to be recorded. work is for the
+	// steps that wait on others, ctx for recording.
+	ctx = context.WithoutCancel(ctx)
+	work, cancel := context.WithTimeout(ctx, certRenewLimit)
+	defer cancel()
 	fail := func(why string) error {
 		_ = s.store.SetManagedCertState(ctx, mc.ID, "failed", why, false, nil)
 		s.notify(ctx, "warning", "Certificates", "Certificate renewal failed: "+mc.Name, safeTruncate(why, 300), "/certificates#renewal")
@@ -592,19 +636,11 @@ func managedCertAt(mc store.ManagedCert, c proto.CertificateInfo) bool {
 
 // managedCertExpiry is the certificate's current expiry from discovery: the
 // file at its path, or what its verify port serves.
-func (s *Server) managedCertExpiry(ctx context.Context, mc store.ManagedCert) *time.Time {
-	rec, err := s.store.GetSensorData(ctx, mc.AgentID, string(proto.SensorCertificates))
-	if err != nil || rec == nil {
-		return nil
-	}
+func managedCertExpiry(mc store.ManagedCert, rec fleetRow[[]*reportedCert]) *time.Time {
 	// A scan from before the last renewal still shows the old certificate;
 	// trusting it made a just-renewed certificate look due again, and it was
 	// renewed twice in a minute.
 	if mc.LastRenewedAt != nil && !rec.CollectedAt.After(*mc.LastRenewedAt) {
-		return nil
-	}
-	var certs []proto.CertificateInfo
-	if json.Unmarshal(rec.Data, &certs) != nil {
 		return nil
 	}
 	// A file and the port serving it are one certificate: the soonest
@@ -612,12 +648,12 @@ func (s *Server) managedCertExpiry(ctx context.Context, mc store.ManagedCert) *t
 	// linger, so the newest counts.
 	store := isWinStorePath(mc.CertPath)
 	var best *time.Time
-	for _, c := range certs {
-		if !managedCertAt(mc, c) {
+	for _, c := range rec.Value {
+		if c.expires.IsZero() || !managedCertAt(mc, c.CertificateInfo) {
 			continue
 		}
-		t, err := time.Parse(time.RFC3339, c.NotAfter)
-		if err == nil && (best == nil || (!store && t.Before(*best)) || (store && t.After(*best))) {
+		t := c.expires
+		if best == nil || (!store && t.Before(*best)) || (store && t.After(*best)) {
 			best = &t
 		}
 	}
@@ -662,19 +698,32 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	var reported map[string]fleetRow[[]*reportedCert]
+	if len(list) > 0 {
+		// Without it the expiry known so far decides.
+		if reported, err = s.reportedCertsByAgent(ctx); err != nil {
+			s.logger.Warn("managed certificates: what endpoints report could not be read", "error", err)
+		}
+	}
 	for _, mc := range list {
 		if gone[mc.AgentID] {
 			continue // it comes back with its endpoint
 		}
-		if exp := s.managedCertExpiry(ctx, mc); exp != nil {
-			_ = s.store.SetManagedCertExpiry(ctx, mc.ID, *exp)
+		if exp := managedCertExpiry(mc, reported[mc.AgentID]); exp != nil {
+			if mc.ExpiresAt == nil || !mc.ExpiresAt.Equal(*exp) {
+				_ = s.store.SetManagedCertExpiry(ctx, mc.ID, *exp)
+			}
 			mc.ExpiresAt = exp
 		}
 		if mc.State == "renewing" {
 			if mc.LastAttemptAt != nil && time.Since(*mc.LastAttemptAt) < certRenewLost {
 				continue
 			}
-			_ = s.store.SetManagedCertState(ctx, mc.ID, "failed", "Interrupted: the server restarted during this. Whether it was installed shows in the next certificate scan.", false, nil)
+			ended, err := s.store.EndLostManagedCert(ctx, mc, "Interrupted: the server restarted during this. Whether it was installed shows in the next certificate scan.")
+			if err != nil || ended == nil {
+				continue // renewed by hand meanwhile
+			}
+			mc = *ended
 			mc.State = "interrupted" // not a failure to wait twelve hours after
 		}
 		// An uploaded certificate is renewed by uploading; expiry alerts remind.
@@ -696,7 +745,7 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 					continue
 				}
 				if by := mc.WaitingBy; mc.Approval != "approve" || by != "schedule" {
-					go func(id string) { _ = s.renewManagedCert(context.WithoutCancel(ctx), id, by) }(mc.ID)
+					go s.renewSeenCert(context.WithoutCancel(ctx), mc, by)
 					continue
 				}
 			} else if mc.LastAttemptAt != nil && time.Since(*mc.LastAttemptAt) < certRetryAfter {
@@ -704,13 +753,16 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 			}
 		}
 		if mc.Approval == "approve" {
-			_ = s.store.SetManagedCertState(ctx, mc.ID, "awaiting_approval",
-				fmt.Sprintf("Due: expires %s. Approve the renewal under Certificates → Renewal.", mc.ExpiresAt.UTC().Format("2006-01-02")), false, nil)
+			asked, err := s.store.AskManagedCertApproval(ctx, mc,
+				fmt.Sprintf("Due: expires %s. Approve the renewal under Certificates → Renewal.", mc.ExpiresAt.UTC().Format("2006-01-02")))
+			if err != nil || !asked {
+				continue // renewed by hand meanwhile, or the next check asks
+			}
 			s.notifyRequest(ctx, "notice", "Certificates", "Certificate renewal waiting for approval: "+mc.Name,
 				"Expires "+mc.ExpiresAt.UTC().Format("2006-01-02"), "/certificates#renewal", "cert", mc.ID, false)
 			continue
 		}
-		go func(id string) { _ = s.renewManagedCert(context.WithoutCancel(ctx), id, "schedule") }(mc.ID)
+		go s.renewSeenCert(context.WithoutCancel(ctx), mc, "schedule")
 	}
 }
 
@@ -860,7 +912,14 @@ func (s *Server) handleSaveManagedCert(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "saved, but the endpoint is offline, so nothing was issued; use Renew now once it is back", http.StatusConflict)
 			return
 		}
-		s.issueNow(r.Context(), m.ID, auth.CurrentUser(r.Context()).Username)
+		if err := s.issueNow(r.Context(), m.ID, auth.CurrentUser(r.Context()).Username); err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, errCertRenewing) {
+				status = http.StatusConflict
+			}
+			http.Error(w, "saved, but nothing was issued: "+err.Error(), status)
+			return
+		}
 		m.State = "renewing"
 	}
 	s.audit(r.Context(), auditEvent{Action: "certs.manage", Actor: auth.CurrentUser(r.Context()).Username, Target: m.Name,
@@ -893,6 +952,10 @@ func (s *Server) handleDeleteManagedCert(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleRenewManagedCert(w http.ResponseWriter, r *http.Request) {
 	who := auth.CurrentUser(r.Context()).Username
 	if err := s.renewManagedCert(r.Context(), r.PathValue("id"), who); err != nil {
+		if errors.Is(err, errCertRenewing) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}

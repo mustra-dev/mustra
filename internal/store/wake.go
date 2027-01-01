@@ -188,7 +188,9 @@ func (s *Store) PruneWakeRuns(ctx context.Context, before time.Time) error {
 
 // SaveWakePassword keeps an endpoint's sealed SecureOn password.
 func (s *Store) SaveWakePassword(ctx context.Context, agentID, sealed, by string) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO wake_passwords (agent_id, sealed, saved_by) VALUES ($1, $2, $3)
+	// A static group can still name an endpoint that was removed.
+	_, err := s.pool.Exec(ctx, `INSERT INTO wake_passwords (agent_id, sealed, saved_by)
+		SELECT agent_id, $2, $3 FROM agents WHERE agent_id = $1
 		ON CONFLICT (agent_id) DO UPDATE SET sealed = EXCLUDED.sealed, saved_by = EXCLUDED.saved_by, updated_at = now()`, agentID, sealed, by)
 	if err != nil {
 		return fmt.Errorf("save wake password: %w", err)

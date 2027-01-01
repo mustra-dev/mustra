@@ -220,6 +220,10 @@ func (s *Server) expiryAlertLoop(ctx context.Context) {
 }
 
 func (s *Server) checkExpiryAlerts(ctx context.Context) {
+	// Saving the settings runs it too. Two at once would both find a threshold
+	// unsent, and send it.
+	s.expiryMu.Lock()
+	defer s.expiryMu.Unlock()
 	thresholds, sources := s.expirySettings(ctx)
 	if sources["off"] {
 		return
@@ -229,6 +233,9 @@ func (s *Server) checkExpiryAlerts(ctx context.Context) {
 		return
 	}
 	now := time.Now()
+	announced := false
+	var triggers []store.PlaybookTrigger
+	giveUp := now.Add(expiryRoomLimit)
 	for _, it := range s.expiringItems(ctx, sources) {
 		left := daysLeft(it.ExpiresAt, now)
 		// Long expired is old news, not an alert.
@@ -245,9 +252,49 @@ func (s *Server) checkExpiryAlerts(ctx context.Context) {
 		if len(fresh) == 0 {
 			continue
 		}
-		s.announceExpiry(ctx, it, left, fresh)
-		_ = s.store.RecordExpiryAlerts(ctx, it.Key, it.ExpiresAt, fresh, it.Name, left)
+		if !announced {
+			announced = true
+			if triggers, err = s.store.ListPlaybookTriggers(ctx); err != nil {
+				s.logger.Warn("could not read playbook triggers", "error", err)
+			}
+		}
+		if !s.waitForEventRoom(ctx, giveUp) {
+			return // the server stops; what is left is sent after its start
+		}
+		s.announceExpiry(ctx, it, left, fresh, triggers)
+		if err := s.store.RecordExpiryAlerts(ctx, it.Key, it.ExpiresAt, fresh, it.Name, left); err != nil {
+			s.logger.Warn("expiry alert sent but not recorded; it is sent again", "item", it.Name, "error", err)
+		}
 	}
+	if announced {
+		if err := s.store.PruneExpiryAlerts(ctx); err != nil {
+			s.logger.Warn("prune expiry alerts", "error", err)
+		}
+	}
+}
+
+const (
+	// expiryEventRoom is how many events may wait for one integration before
+	// the next expiry is announced. Its queue drops what comes after 1,000,
+	// and an expiry is announced once: the first check of a large fleet has
+	// thousands.
+	expiryEventRoom = 800
+	// expiryRoomLimit bounds the waiting of one check.
+	expiryRoomLimit = 10 * time.Minute
+)
+
+// waitForEventRoom waits until no integration has too many events waiting, or
+// until giveUp. It reports false when ctx ended.
+func (s *Server) waitForEventRoom(ctx context.Context, giveUp time.Time) bool {
+	b := s.integrations()
+	for (b.waiting.most() >= expiryEventRoom || len(b.queue) >= expiryEventRoom) && time.Now().Before(giveUp) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return ctx.Err() == nil
 }
 
 // expiryTitle says it the way a person would.
@@ -268,7 +315,7 @@ func expiryTitle(it expiringItem, left int) string {
 }
 
 // announceExpiry raises the console notification and the expiry event.
-func (s *Server) announceExpiry(ctx context.Context, it expiringItem, left int, thresholds []int) {
+func (s *Server) announceExpiry(ctx context.Context, it expiringItem, left int, thresholds []int, triggers []store.PlaybookTrigger) {
 	title := expiryTitle(it, left)
 	body := fmt.Sprintf("%s · expires %s", it.Where, it.ExpiresAt.UTC().Format("2006-01-02"))
 	sev := expirySeverity(left)
@@ -283,8 +330,8 @@ func (s *Server) announceExpiry(ctx context.Context, it expiringItem, left int, 
 	n := store.Notification{ID: idgen.New("ntf-"), Severity: sev, Title: title, Body: body, Source: "Certificates", Link: it.Link}
 	if err := s.store.CreateNotification(ctx, n); err != nil {
 		s.logger.Warn("could not raise expiry notification", "title", title, "error", err)
-	} else {
-		go s.fireEventTriggers(context.WithoutCancel(ctx), n) // playbooks can start on it too
+	} else if slices.ContainsFunc(triggers, func(t store.PlaybookTrigger) bool { return triggeredBy(t, n) }) {
+		go s.fireTriggers(context.WithoutCancel(ctx), triggers, n) // playbooks can start on it too
 	}
 	s.emitEvent(integrationEvent{Type: "expiry", Title: title, Body: body, Severity: sev, Link: it.Link, Detail: detail})
 }

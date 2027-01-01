@@ -244,10 +244,19 @@ func (s *Server) handleUploadManagedCert(w http.ResponseWriter, r *http.Request)
 	// From here on closing the page changes nothing: the endpoint installs it
 	// either way, and that has to be recorded.
 	ctx = context.WithoutCancel(ctx)
+	claimed, err := s.claimManagedCert(ctx, mc.ID, "Installing the uploaded certificate on the endpoint", nil)
+	if errors.Is(err, errCertRenewing) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	mc = claimed
 	job.RequestID = idgen.New("upl-")
 	job.Names, job.CertPath, job.KeyPath, job.ReloadCmd, job.VerifyPort = mc.Names, mc.CertPath, mc.KeyPath, mc.ReloadCmd, mc.VerifyPort
 	job.WinBind, job.IISSite, job.FriendlyName = mc.WinBind, mc.IISSite, "Mustra: "+mc.Name
-	_ = s.store.SetManagedCertState(ctx, mc.ID, "renewing", "Installing the uploaded certificate on the endpoint", false, nil)
 	res, err := s.agentCertCommand(ctx, mc.AgentID, "cert_install", job, 3*time.Minute)
 	if err != nil || !res.OK {
 		why := "installing: " + firstNonEmpty(res.Error, errString(err)) + " (agent 0.57.39 or newer)\n" + res.Output

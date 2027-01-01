@@ -43,15 +43,18 @@ func (s *Store) SentExpiryThresholds(ctx context.Context) (map[string]map[int]bo
 
 // RecordExpiryAlerts marks thresholds sent for an item's expiry.
 func (s *Store) RecordExpiryAlerts(ctx context.Context, key string, expires time.Time, thresholds []int, title string, daysLeft int) error {
-	for _, th := range thresholds {
-		if _, err := s.pool.Exec(ctx, `INSERT INTO expiry_alerts (item_key, expires_at, threshold, title, days_left)
-VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, key, expires.UTC(), th, title, daysLeft); err != nil {
-			return fmt.Errorf("record expiry alert: %w", err)
-		}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO expiry_alerts (item_key, expires_at, threshold, title, days_left)
+SELECT $1, $2, th, $4, $5 FROM unnest($3::int[]) th ON CONFLICT DO NOTHING`, key, expires.UTC(), thresholds, title, daysLeft); err != nil {
+		return fmt.Errorf("record expiry alert: %w", err)
 	}
-	// Old expiries' rows are history after a year.
-	_, _ = s.pool.Exec(ctx, `DELETE FROM expiry_alerts WHERE sent_at < now() - interval '400 days'`)
 	return nil
+}
+
+// PruneExpiryAlerts deletes what was sent for old expiries: history after a
+// year.
+func (s *Store) PruneExpiryAlerts(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM expiry_alerts WHERE sent_at < now() - interval '400 days'`)
+	return err
 }
 
 // RecentExpiryAlerts lists the latest alert per item and expiry, newest
