@@ -14,6 +14,7 @@ import (
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/server/vault"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // settingsView is what the admin Settings tab reads and edits. Secrets
@@ -430,7 +431,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if name := *req.BackdoorUsername; name != "" && name != s.backdoorUsername() {
 			// Saving takes over the row with this name: password, source and
 			// administrator rights. Only a former break-glass account, which
-			// a rename leaves behind deactivated, may be taken back.
+			// a rename left behind deactivated before 1.56.0, may be taken back.
 			other, err := s.store.GetUserByUsername(ctx, name)
 			former := other != nil && other.Source == "local" && other.IsAdmin && !other.Active
 			if refuseTaken(w, other != nil && !former, err, "user", name) {
@@ -472,11 +473,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "backdoor account needs both a username and a password", http.StatusBadRequest)
 			return
 		}
-		if err := s.store.SetSetting(ctx, settingBackdoorUsername, newUsername, u.Username); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+		// A rename keeps the account, and with it its second factor, its API
+		// tokens and its schedules.
+		var bg *store.User
+		if newUsername != curUsername && curUsername != "" {
+			bg, err = s.store.RenameLocalAdmin(ctx, curUsername, newUsername, hash, settingBackdoorUsername, u.Username)
+		} else if err = s.store.SetSetting(ctx, settingBackdoorUsername, newUsername, u.Username); err == nil {
+			bg, err = s.store.UpsertLocalAdmin(ctx, newUsername, hash)
 		}
-		bg, err := s.store.UpsertLocalAdmin(ctx, newUsername, hash)
 		if err != nil {
 			http.Error(w, "sync backdoor account: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -486,18 +490,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if bg != nil && req.BackdoorPassword != nil && *req.BackdoorPassword != "" {
 			if err := s.store.DeleteSessionsForUser(ctx, bg.ID); err != nil {
 				s.logger.Warn("signing out break-glass sessions failed", "error", err)
-			}
-		}
-		if newUsername != curUsername && curUsername != "" {
-			// The username changed: the old row is now a stray extra admin
-			// account rather than "the" backdoor — deactivate it (not
-			// delete, in case someone's still holding a session on it and
-			// this was a mistake) rather than leaving a second full-admin
-			// local account nobody remembers exists.
-			if oldUser, err := s.store.GetUserByUsername(ctx, curUsername); err == nil && oldUser != nil {
-				if _, err := s.store.SetUserActive(ctx, oldUser.ID, false); err != nil {
-					s.logger.Warn("deactivate old backdoor account failed", "username", curUsername, "error", err)
-				}
 			}
 		}
 		s.live.setBackdoorUsername(newUsername)
