@@ -797,8 +797,12 @@ fetch() {
   # FreeBSD has fetch(1) in its base system and curl only as a package.
   # A minimal Debian has neither until curl or wget is added.
   if ! command -v curl >/dev/null 2>&1; then
-    if command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"; else /usr/bin/fetch -q -o "$2" "$1"; fi
-    return
+    if command -v wget >/dev/null 2>&1; then
+      if wget -q -O "$2" "$1"; then return 0; fi
+    elif /usr/bin/fetch -q -o "$2" "$1"; then return 0; fi
+    # Quiet, neither says why, and the install ended without a word.
+    echo "could not download ${1%%\?*}: check that this machine can reach that address" >&2
+    return 1
   fi
   # curl before 7.71 (RHEL and Rocky 8, Ubuntu 20.04) does not know
   # --retry-all-errors and refuses the whole command over it.
