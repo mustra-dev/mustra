@@ -741,6 +741,9 @@ let renderedDevices = [];
 function renderDevices() {
   const body = document.getElementById("devices-body");
   const securityAgents = securityAgentSet();
+  // The page reloads itself while a patch job is open, which must not
+  // untick what somebody is in the middle of choosing.
+  const ticked = new Set([...body.querySelectorAll(".device-check:checked")].map(cb => cb.dataset.agent));
   renderedDevices = deviceFilter === "not_reporting"
     ? nonReportingDevices()
     : (summary.agents || []).filter(a => {
@@ -759,6 +762,7 @@ function renderDevices() {
   if ((summary.agents || []).length === 0 && !deviceFilter) {
     document.getElementById("devices-count").textContent = "";
     body.innerHTML = '<tr><td class="empty" colspan="8">no agent has published the patches sensor yet</td></tr>';
+    syncDevicesBulkRow();
     return;
   }
   document.getElementById("devices-count").textContent = deviceFilter
@@ -771,7 +775,7 @@ function renderDevices() {
   }
   body.innerHTML = renderedDevices.map((a, i) => `
     <tr>
-      <td>${canApply && a.patch_count > 0 ? `<input type="checkbox" class="device-check" data-idx="${i}" aria-label="Select ${escapeHtml(a.hostname || a.agent_id)}"${a.patching ? ' disabled title="Already patching"' : a.apply_elsewhere ? ` disabled title="${escapeHtml(a.apply_elsewhere)}"` : ""}>` : ""}</td>
+      <td>${canApply && a.patch_count > 0 ? `<input type="checkbox" class="device-check" data-idx="${i}" data-agent="${escapeHtml(a.agent_id)}" aria-label="Select ${escapeHtml(a.hostname || a.agent_id)}"${a.patching ? ' disabled title="Already patching"' : a.apply_elsewhere ? ` disabled title="${escapeHtml(a.apply_elsewhere)}"` : ticked.has(a.agent_id) ? " checked" : ""}>` : ""}</td>
       <td><a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname)}</a></td>
       <td><span class="os-pill" title="${escapeHtml(a.os)}">${escapeHtml(osDisplay(a))}</span></td>
       <td>${escapeHtml(a.site)}</td>
@@ -786,9 +790,10 @@ function renderDevices() {
     btn.addEventListener("click", () => applyPatches(renderedDevices[btn.dataset.idx].agent_id, btn));
   });
   body.querySelectorAll(".device-check").forEach(cb => cb.addEventListener("change", syncDevicesBulkRow));
-  syncDevicesBulkRow();
   const dt = initDataTable(body.closest("table"), { storageKey: "patches-devices" });
   if (dt) dt.refresh();
+  // After the table's own filter, which decides the rows that count.
+  syncDevicesBulkRow();
 }
 
 // Windows versions Microsoft holds the device back from: they are not
