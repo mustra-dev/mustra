@@ -445,3 +445,25 @@ func TestLastPercentageRingTakesEndpointsThatJoined(t *testing.T) {
 		t.Errorf("rings took %d and %d of 20 endpoints", len(r.Rings[0].AgentIDs), len(last))
 	}
 }
+
+// A patched endpoint no longer has the vulnerability a rollout targets, so the
+// target shrinks as the rollout goes on. A ring's share is of the target the
+// rollout is for, not of what is left of it.
+func TestPercentageRingsKeepTheirShareOfAShrinkingTarget(t *testing.T) {
+	ctx := context.Background()
+	d := &fakeRingDriver{target: agents(20), outcome: map[int]store.RingOutcome{}, complete: map[int]bool{}}
+	r := newTestRollout(store.Ring{Percent: 50}, store.Ring{Percent: 20}, store.Ring{Percent: 20})
+	now := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	for i, want := range []int{10, 4, 4} {
+		if _, err := advanceRollout(ctx, d, r, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(r.Rings[i].AgentIDs); got != want {
+			t.Errorf("ring %d took %d endpoints, want %d", i+1, got, want)
+		}
+		n := len(r.Rings[i].AgentIDs)
+		d.outcome[i], d.complete[i] = store.RingOutcome{Total: n, Succeeded: n}, true
+		taken := assignedBefore(r, i+1)
+		d.target = slices.DeleteFunc(agents(20), func(id string) bool { return taken[id] })
+	}
+}
