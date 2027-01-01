@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	gonats "github.com/nats-io/nats.go"
 
+	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -170,6 +173,65 @@ func TestNoReplyReasonIsForPeople(t *testing.T) {
 		}
 		if said := strings.Contains(noReplyReason(err), "nothing was started"); said == mayHaveArrived(err) {
 			t.Errorf("%v: %q", err, noReplyReason(err))
+		}
+	}
+}
+
+// A database error while reading a sensor was only logged, and every dynamic
+// group on that sensor then had no members: a policy reached nobody, and the
+// endpoints outside it lost their Enforce standing.
+func TestGroupsAreNotEmptyBecauseASensorCouldNotBeRead(t *testing.T) {
+	dsn := os.Getenv("MUSTRA_TEST_DEPLOY_DSN")
+	if dsn == "" {
+		t.Skip("set MUSTRA_TEST_DEPLOY_DSN to a disposable Postgres database")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	// Its own database: the table the sensors are in goes away.
+	name := "groupread_" + strings.ReplaceAll(idgen.New(""), "-", "")[:16]
+	if _, err := admin.Exec(ctx, `CREATE DATABASE `+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+name+` WITH (FORCE)`) })
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	st, err := store.Open(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	s := &Server{logger: slog.Default(), store: st, live: &liveConfig{}}
+	if err := st.RecordFacts(ctx, proto.Facts{AgentID: "agt-1", Hostname: "one", OS: "linux", Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	fields := []string{"installed_apps.name", "installed_apps.source", "services.name", "directory.user_groups"}
+	resolve := func(field string) error {
+		_, err := s.resolveGroupMembers(ctx, store.ComputerGroup{Kind: "dynamic", Rules: []groups.Rule{{Field: field, Op: groups.OpEquals, Value: "x"}}})
+		return err
+	}
+	for _, f := range fields {
+		if err := resolve(f); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	db, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if _, err := db.Exec(ctx, `DROP TABLE agent_sensor_data CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fields {
+		if err := resolve(f); err == nil {
+			t.Errorf("%s: unreadable, and the group is taken for empty", f)
 		}
 	}
 }

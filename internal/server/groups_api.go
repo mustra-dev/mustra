@@ -52,6 +52,12 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 		return nil, nil, err
 	}
 
+	// An error and never "nobody reports it": every dynamic group on that
+	// sensor would be empty, and what it covers set aside or left alone.
+	unread := func(sensor string, err error) error {
+		return fmt.Errorf("the endpoints' %s data could not be read: %w", sensor, err)
+	}
+
 	// One query per sensor kind rather than one per agent.
 	sensorsByAgent := map[string]map[string][]map[string]any{}
 	for _, kind := range []proto.SensorKind{
@@ -68,7 +74,7 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 		if kind == proto.SensorInstalledApps && !slices.ContainsFunc(slices.Collect(maps.Keys(keys)), func(k string) bool { return !appFields[k] }) {
 			apps, err := s.installedApps(ctx)
 			if err != nil {
-				s.logger.Warn("loading sensor data for group matching failed", "sensor", kind, "error", err)
+				return nil, nil, unread(string(kind), err)
 			}
 			for _, row := range apps {
 				if sensorsByAgent[row.AgentID] == nil {
@@ -80,8 +86,7 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 		}
 		rows, err := s.store.ListSensorDataForSensor(ctx, string(kind))
 		if err != nil {
-			s.logger.Warn("loading sensor data for group matching failed", "sensor", kind, "error", err)
-			continue
+			return nil, nil, unread(string(kind), err)
 		}
 		type decoded struct {
 			items []map[string]any
@@ -113,7 +118,7 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 	if read[string(proto.SensorDirectory)] == nil {
 		// Nothing asks for it.
 	} else if rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorDirectory)); err != nil {
-		s.logger.Warn("loading directory data for group matching failed", "error", err)
+		return nil, nil, unread(string(proto.SensorDirectory), err)
 	} else {
 		for _, row := range rows {
 			flat, err := directoryTargetRow(row.Data)
